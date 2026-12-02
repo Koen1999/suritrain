@@ -7,20 +7,22 @@ services:
     environment:
       POSTGRES_DB: django
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ANONYMIZED
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
       POSTGRES_PORT: 5432
     volumes:
       - ./postgres_data:/var/lib/postgresql/data:rw
     restart: unless-stopped
+    # Published so that test workers on other machines can reach the database.
     ports:
       - "5432:5432"
     networks:
       - back
 
   django:
-    build: 
+    build:
       context: ./djangosite
       dockerfile: Dockerfile
+    env_file: .env
     environment:
       DATABASE_HOST: postgres
       N_WORKERS: 1
@@ -38,7 +40,7 @@ services:
   umami:
     image: ghcr.io/umami-software/umami:postgresql-latest
     environment:
-      DATABASE_URL: postgresql://postgres:ANONYMIZED@postgres:5432/umami
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/umami
     restart: unless-stopped
     networks:
       - middle2
@@ -51,8 +53,8 @@ services:
     volumes:
       - ./pgadmin_data:/var/lib/pgadmin
     environment:
-      PGADMIN_DEFAULT_EMAIL: ANONYMIZED
-      PGADMIN_DEFAULT_PASSWORD: ANONYMIZED
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?Set PGADMIN_DEFAULT_PASSWORD in .env}
     restart: unless-stopped
     networks:
       - middle3
@@ -60,7 +62,14 @@ services:
 
   nginx:
     image: nginx
-    command: "/bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & nginx -g \"daemon off;\"'"
+    command: "/bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g \"daemon off;\"'"
+    environment:
+      SURITRAIN_DOMAIN: ${SURITRAIN_DOMAIN:-suritrain.teuwen.net}
+      # On startup, the image's entrypoint fills in the domain name in each *.conf.template file and
+      # writes the result to the *.conf file next to it.
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/sites-enabled
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/sites-enabled
+      NGINX_ENVSUBST_FILTER: ^SURITRAIN_DOMAIN$$
     volumes:
       - djangosite_dynamic:/djangosite_dynamic:ro
       - ./djangosite_data:/djangosite_data:ro

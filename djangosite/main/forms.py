@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any
 
 from django import forms
 from django.conf import settings
@@ -25,19 +25,15 @@ class RegisterForm(UserCreationForm):
     def accept_informed_consent(self) -> bool:
         return self.cleaned_data.get("informed_consent") == "true"
 
-    def clean_code(self) -> Optional[str]:
-        code = self.cleaned_data.get("code")
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if not settings.REGISTRATION_PASSWORD:
+            del self.fields["code"]
 
-        if (
-            code is None
-            or not isinstance(code, str)
-            or (
-                getattr(settings, "REGISTRATION_PASSWORD", None) is not None
-                and code != getattr(settings, "REGISTRATION_PASSWORD", None)
-            )
-        ):
-            self._update_errors(ValidationError({"code": "Invalid registration code."}))
-            return None
+    def clean_code(self) -> str:
+        code = self.cleaned_data["code"]
+        if code != settings.REGISTRATION_PASSWORD:
+            raise ValidationError("Invalid registration code.")
         return code
 
     class Meta:

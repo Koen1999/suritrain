@@ -1,0 +1,13 @@
+# Linters and type checking used in CI (.github/workflows/ci.yml). Versions are bounded so that a
+# new release does not suddenly fail CI; bump them deliberately.
+black~=26.0
+ruff~=0.17.0
+pyright==1.1.414
+
+# Type stubs used by pyright. Pyright also needs the application dependencies installed
+# (djangosite/requirements.txt) to resolve imports.
+django-stubs~=5.2.0
+pandas-stubs~=2.3.0
+types-PyYAML
+types-psutil
+types-seaborn

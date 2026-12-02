@@ -2,13 +2,33 @@
 
 ## Preparing the development environment
 
-To install packages required for running tests and linting, run the following command:
+To install packages required for running tests, linting, and type checking, run the following command:
 
 ```bash
-pip install -r djangosite/requirements.txt
+pip install -r djangosite/requirements.txt -r requirements-lint.txt
 ```
 
-Note that you may want to setup a [virtual environment (venv)](https://docs.python.org/3/library/venv.html) before installing dependencies to prevent conflicts.
+Note that you may want to setup a [virtual environment (venv)](https://docs.python.org/3/library/venv.html) before installing dependencies to prevent conflicts. The Docker image uses Python 3.14 (Ubuntu 26.04).
+
+Configuration is read from environment variables, which Docker Compose loads from `.env`. Create one by copying `.env.example`, which documents all options. Outside Docker, export at least `DJANGO_SECRET_KEY`, or set `DJANGO_DEBUG=true` to use an insecure development key.
+
+## Running tests
+
+The tests check whether the pages are accessible and whether registering and submitting a rule work. They need the PostgreSQL database configured in `.env`, so the simplest way to run them is inside the Docker Compose stack:
+
+```bash
+docker compose exec django /venv/bin/python3 manage.py test main
+```
+
+## Database migrations
+
+Migrations are committed to the repository. After changing a model, create a migration and commit it:
+
+```bash
+docker compose exec django /venv/bin/python3 manage.py makemigrations main
+```
+
+CI fails when a model change has no migration.
 
 ## Linting
 
@@ -19,6 +39,8 @@ black .
 ruff check . --fix
 pyright
 ```
+
+Linter and type checker settings live in `pyproject.toml`. Pyright runs in `basic` mode, with the rules the codebase does not pass yet reported as warnings. Please do not add new warnings, and feel free to fix existing ones and promote their rule back to an error.
 
 ### Markdownlint
 
@@ -33,3 +55,13 @@ Now you can lint markdown files using to automatically detect all issues and fix
 ```bash
 markdownlint-cli2 --fix "**/*.md"
 ```
+
+## Continuous integration
+
+Every pull request and every push to `master` runs `.github/workflows/ci.yml`:
+
+1. **Lint**: Black, Ruff, and Pyright.
+2. **Build & Test**: validates both Compose files, builds the Docker image, and runs the Django system checks, the missing-migrations check, and the tests inside the image against PostgreSQL 16.
+3. **Markdownlint**: lints all Markdown files.
+
+A pull request is ready to merge when all three jobs pass.

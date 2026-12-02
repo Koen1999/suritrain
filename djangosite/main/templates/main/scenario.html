@@ -2,17 +2,17 @@
 {% load static %}
 
 {% block title %}
-ANONYMIZED - CTF Website - Scenario
+SuriTrain - Scenario
 {% endblock %}
 {% block title2 %}
-ANONYMIZED - CTF Website - Scenario
+SuriTrain - Scenario
 {% endblock %}
 
 {% block description %}
 {% endblock %}
 
 {% block keywords %}
-Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, ANONYMIZED
+Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, SuriTrain
 {% endblock %}
 
 {% block opengraph %}
@@ -40,7 +40,7 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
         <div class="row row-cols-auto d-flex align-items-stretch">
           <div class="col-12 col-sm-6">
               <label class="lead p-2" for="rule">Input Rule</label>
-              <textarea class="form-control" style="min-height:200px" autofocus onkeyup="return manageButton(event)" onchange="return manageButton(event)" spellcheck="false" data-gramm="false" wrap="soft" id="rule" data-bs-toggle="tooltip" data-bs-placement="top" title="Write your rule together with supporting rules here." placeholder="alert ...">{% if last_checked_rule %}{{ last_checked_rule }}{% endif %}</textarea>
+              <textarea class="form-control" style="min-height:200px" autofocus oninput="manageButton()" spellcheck="false" data-gramm="false" wrap="soft" id="rule" data-bs-toggle="tooltip" data-bs-placement="top" title="Write your rule together with supporting rules here." placeholder="alert ...">{% if last_checked_rule %}{{ last_checked_rule }}{% endif %}</textarea>
           </div>
           <div id="formatted-rule-div" class="col-12 col-sm-6 {% if last_submitted_rule == None %}invisible{% endif %}">
             <label class="lead p-2" for="formatted-rule">Formatted Checked Rule</label>

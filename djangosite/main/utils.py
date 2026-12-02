@@ -2,14 +2,15 @@ import datetime
 import hashlib
 import logging
 import os
-import shutil
 import subprocess
+import tempfile
 from functools import lru_cache
-from typing import Optional
+from typing import Optional, TypedDict
 
 import cacheout
 import idstools
 import idstools.rule
+import suricata_check
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, User
 from django.utils.timezone import localtime
@@ -17,6 +18,17 @@ from django.utils.timezone import localtime
 from .models import Result, Scenario, Submission
 
 logger = logging.getLogger(__name__)
+
+# suricata-check checkers reporting on rule design principles (rule-based, P000-P005).
+DESIGN_PRINCIPLE_CHECKERS = "P.*"
+DESIGN_PRINCIPLES: dict[str, str] = {
+    "P000": "No Limited Proxy",
+    "P001": "No Successful Malicious Action",
+    "P002": "No Alert Throttling",
+    "P003": "No Exceptions",
+    "P004": "No Generalized Characteristic",
+    "P005": "No Generalized Position",
+}
 
 
 def format_rule(rule: str) -> Optional[str]:
@@ -34,9 +46,7 @@ def format_rule(rule: str) -> Optional[str]:
 def __highlight_with_color(string: str, colorcode: str) -> str:
     return """\
 <b style="color:{}">{}</b>\
-""".format(
-        colorcode, string
-    )
+""".format(colorcode, string)
 
 
 def __highlight_character(string: str, in_string: bool, escape: bool) -> str:
@@ -82,8 +92,11 @@ def __highlight(string: str) -> str:
     return new_string
 
 
-def __escape(string: str) -> str:
-    return string.replace("<", "&lt;").replace(">", "&gt;")
+def __escape(string: Optional[str]) -> str:
+    """Escape text for use inside an HTML element (quotes are kept for highlighting)."""
+    if string is None:
+        return ""
+    return string.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def __conditional_format_value(value: Optional[str]) -> str:
@@ -93,9 +106,7 @@ def __conditional_format_value(value: Optional[str]) -> str:
     return """\
 <p class="px-1 m-0">:</p>
 <i class="px-0 m-0" style="color:#FFFFFF">{}</i>\
-""".format(
-        __highlight(__escape(value))
-    )
+""".format(__highlight(__escape(value)))
 
 
 def format_rule_html(input_str: Optional[str]) -> Optional[str]:
@@ -121,7 +132,8 @@ def format_rule_html(input_str: Optional[str]) -> Optional[str]:
         </div>
     </div>\
     """.format(
-                        option["name"], __conditional_format_value(option["value"])
+                        __escape(option["name"]),
+                        __conditional_format_value(option["value"]),
                     )
                     for option in parsed_rule["options"]
                 ]
@@ -159,13 +171,13 @@ def format_rule_html(input_str: Optional[str]) -> Optional[str]:
         </div>
     </div>\
     """.format(
-                parsed_rule["action"],
-                __highlight(parsed_rule["proto"]),
-                __highlight(parsed_rule["source_addr"]),
-                __highlight(parsed_rule["source_port"]),
-                __highlight(parsed_rule["direction"]),
-                __highlight(parsed_rule["dest_addr"]),
-                __highlight(parsed_rule["dest_port"]),
+                __escape(parsed_rule["action"]),
+                __highlight(__escape(parsed_rule["proto"])),
+                __highlight(__escape(parsed_rule["source_addr"])),
+                __highlight(__escape(parsed_rule["source_port"])),
+                __highlight(__escape(parsed_rule["direction"])),
+                __highlight(__escape(parsed_rule["dest_addr"])),
+                __highlight(__escape(parsed_rule["dest_port"])),
                 options_html,
             )
         except Exception:
@@ -180,44 +192,97 @@ def format_rule_html(input_str: Optional[str]) -> Optional[str]:
 
 
 def validate_rule(rule: str) -> tuple[bool, str]:
-    filename = (
-        str(hash("validate_rule" + rule + str(datetime.datetime.now()))) + ".rules"
-    )
-    path = os.path.join("/tmp", filename)
-
+    """Validate a rule with `suricata -T`. Returns whether it has errors, and Suricata's output."""
     formatted_rule = format_rule(rule)
-    with open(path, "w") as fh:
-        if formatted_rule is not None:
-            fh.writelines(formatted_rule)
+
+    # The temporary directory (and everything Suricata writes into it) is always removed.
+    with tempfile.TemporaryDirectory(prefix="suritrain-validate-") as tmp_dir:
+        path = os.path.join(tmp_dir, "rule.rules")
+        log_path = os.path.join(tmp_dir, "out")
+        os.mkdir(log_path)
+
+        with open(path, "w") as fh:
+            fh.write(formatted_rule if formatted_rule is not None else rule)
+
+        try:
+            result = subprocess.run(
+                ["suricata", "-T", "-v", "-S", path, "-l", log_path],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=settings.SURICATA_VALIDATE_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "Suricata did not validate a rule within %s seconds",
+                settings.SURICATA_VALIDATE_TIMEOUT,
+            )
+            return True, "Suricata did not finish validating the rule in time."
+
+        rule_loaded = True
+        if os.path.exists(os.path.join(log_path, "suricata.log")):
+            with open(os.path.join(log_path, "suricata.log"), "r") as fh:
+                log = "\n".join(fh.readlines())
+            if "no rules were loaded" in log:
+                rule_loaded = False
         else:
-            fh.writelines(rule)
-
-    log_path = path + ".out"
-    os.mkdir(log_path)
-
-    result = subprocess.run(
-        ["suricata", "-T", "-v", "-S", path, "-l", log_path],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    rule_loaded = True
-    if os.path.exists(os.path.join(log_path, "suricata.log")):
-        with open(os.path.join(log_path, "suricata.log"), "r") as fh:
-            log = "\n".join(fh.readlines())
-        if "no rules were loaded" in log:
             rule_loaded = False
-    else:
-        rule_loaded = False
-
-    os.remove(path)
-    shutil.rmtree(log_path)
 
     if result.returncode != 0:
         return True, result.stderr
 
     return not rule_loaded, result.stdout
+
+
+class RuleIssue(TypedDict):
+    line: int
+    code: str
+    severity: str
+    message: str
+
+
+def analyze_rule(rules: str) -> Optional[list[RuleIssue]]:
+    """Run suricata-check on every enabled rule (one per line), returning the most severe issues first.
+
+    Returns None when no rule could be analyzed, e.g. because of invalid syntax.
+    """
+    found: list[tuple[int, RuleIssue]] = []
+    analyzed = False
+    for line, rule in enumerate(rules.split("\n"), start=1):
+        try:
+            parsed_rule = idstools.rule.parse(rule.strip())
+            if parsed_rule is None or not parsed_rule["enabled"]:
+                continue
+            report = suricata_check.analyze_rule(
+                parsed_rule, checkers=suricata_check.get_checkers()
+            )
+        except suricata_check.utils.checker_typing.InvalidRuleError:
+            continue
+        except Exception:
+            # A failing analysis must never prevent a participant from submitting a rule.
+            logger.exception("suricata-check failed to analyze a rule")
+            continue
+
+        analyzed = True
+        for issue in report.issues:
+            severity = logging.INFO if issue.severity is None else issue.severity
+            found.append(
+                (
+                    severity,
+                    {
+                        "line": line,
+                        "code": issue.code,
+                        "severity": logging.getLevelName(severity).lower(),
+                        "message": issue.message,
+                    },
+                )
+            )
+
+    if not analyzed:
+        return None
+
+    found.sort(key=lambda item: (-item[0], item[1]["line"], item[1]["code"]))
+    return [issue for _, issue in found]
 
 
 def get_user_scenario_hash(user: AbstractBaseUser, scenario: Scenario) -> str:

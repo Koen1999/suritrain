@@ -29,7 +29,6 @@ urlpatterns = [
         views.scenario_test,
         name="scenario_test",
     ),
-    path("check", views.check, name="check"),
     path("submit/<int:scenario_id>", views.submit, name="submit"),
     path("status/<int:scenario_id>", views.status, name="status"),
     path("handout", views.handout, name="handout"),

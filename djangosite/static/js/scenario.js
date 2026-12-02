@@ -4,6 +4,7 @@ var lastRule = $('#rule').val();
 var submitted = false;
 var checkingStatus = false;
 var lastStatusHash = null;
+var lastRequestId = 0;
 var lastSubmissionNull = false;
 
 var tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]')
@@ -17,6 +18,51 @@ var toastLiveSubmitAnalyzed = document.getElementById('liveToastSubmitAnalyzed')
 var nextScenarioAvailable = null;
 var toastLiveNextScenario = document.getElementById('liveToastNextScenario')
 var toastLiveTestsUpdated = document.getElementById('liveToastTestsUpdated')
+
+// Escape untrusted text (e.g. Suricata output that echoes the submitted rule) before inserting it as HTML.
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Bootstrap colors and icons for the severities reported by suricata-check.
+const issueSeverities = {
+  critical: { color: 'danger', icon: 'bi-x-octagon-fill' },
+  error: { color: 'danger', icon: 'bi-x-octagon-fill' },
+  warning: { color: 'warning', icon: 'bi-exclamation-triangle-fill' },
+  info: { color: 'info', icon: 'bi-info-circle-fill' },
+};
+
+// Build the card listing the issues found by suricata-check, which the server sorts from most to least severe.
+// `issues` is null when the rule could not be analyzed.
+function issuesCard(issues) {
+  var color = 'success';
+  var title = 'suricata-check issues';
+  var content = '<p class="card-text">No issues found.</p>';
+
+  if (issues == null) {
+    color = 'info';
+    content = '<p class="card-text">The rule could not be analyzed. Fix its syntax first.</p>';
+  } else if (issues.length > 0) {
+    color = (issueSeverities[issues[0].severity] || issueSeverities.info).color;
+    title += ' (' + issues.length + ')';
+    // Only mention line numbers when there are several rules to tell apart.
+    var multipleRules = new Set(issues.map(issue => issue.line)).size > 1;
+    content = issues.map(issue => {
+      var severity = issueSeverities[issue.severity] || issueSeverities.info;
+      return '<div class="border-start border-3 border-' + severity.color + ' ps-2 mb-2">'
+        + '<div class="text-' + severity.color + '"><i class="bi ' + severity.icon + ' me-1"></i><strong>' + escapeHtml(issue.code) + '</strong> ' + escapeHtml(issue.severity)
+        + (multipleRules ? ' (line ' + escapeHtml(issue.line) + ')' : '') + '</div>'
+        + '<div style="white-space: pre-line">' + escapeHtml(issue.message) + '</div></div>';
+    }).join('');
+  }
+
+  return '<div id="suricata-check" class="card border-' + color + ' bg-transparent m-1"><div class="card-header text-' + color + ' lead">' + title + '</div><div class="card-body overflow-auto" style="max-height: 400px">' + content + '</div></div>';
+}
 
 function manageButton(e) {
   rule = $('#rule').val();
@@ -35,16 +81,15 @@ function manageButton(e) {
 
 function submitScenario(e) {
   buttonElement = e.target;
-  rule = $('#rule').val();
 
-  if (buttonElement.id == "check") {
-    submitted = false;
-  } else if (buttonElement.id == "submit") {
-    submitted = true;
-  } else {
-    submitted = null;
-  }
+  // Keep these per request: the rule can be edited or submitted while a check is still running.
+  const rule = $('#rule').val();
+  const isSubmission = buttonElement.id == "submit";
+  const requestId = ++lastRequestId;
+  const previousRule = lastRule;
+  const previousSubmitted = submitted;
 
+  submitted = isSubmission;
   lastRule = rule;
   manageButton(e);
 
@@ -53,11 +98,11 @@ function submitScenario(e) {
   action = $('#' + buttonElement.id).attr("action");
   var body = {
     rule: rule,
-    check_only: !submitted,
+    check_only: !isSubmission,
     csrfmiddlewaretoken: csrfmiddlewaretoken,
   };
 
-  if (submitted) {
+  if (isSubmission) {
     var toast = bootstrap.Toast.getOrCreateInstance(toastLiveSubmit);
   } else {
     var toast = bootstrap.Toast.getOrCreateInstance(toastLiveCheck);
@@ -65,15 +110,9 @@ function submitScenario(e) {
   toast.show();
 
   $.post($('#form').prop("action"), body, (data, status) => {
-    if (data.formatted == null) {
-      $('#formatted-rule').html("<p>Submitted rule contained invalid syntax.</p>");
-    } else {
-      $('#formatted-rule').html(data.formatted);
-    }
-    if ($('#formatted-rule-div').hasClass('invisible')) {
-      $('#formatted-rule-div').removeClass('invisible');
-    }
-    if (submitted) {
+    toast.hide();
+
+    if (isSubmission) {
       $('#submitted-rule').val(rule);
       if (data.formatted == null) {
         $('#formatted-submitted-rule').html("<p>Submitted rule contained invalid syntax.</p>");
@@ -83,6 +122,20 @@ function submitScenario(e) {
       if ($('#submitted-rule-div').hasClass('invisible')) {
         $('#submitted-rule-div').removeClass('invisible');
       }
+    }
+
+    // Do not overwrite the feedback on a more recent check or submission.
+    if (requestId != lastRequestId) {
+      return
+    }
+
+    if (data.formatted == null) {
+      $('#formatted-rule').html("<p>Submitted rule contained invalid syntax.</p>");
+    } else {
+      $('#formatted-rule').html(data.formatted);
+    }
+    if ($('#formatted-rule-div').hasClass('invisible')) {
+      $('#formatted-rule-div').removeClass('invisible');
     }
 
     $('#messages').html("");
@@ -97,17 +150,32 @@ function submitScenario(e) {
 
     var suricataOutput = "";
     data.output.split("\n").forEach(line => {
-      suricataOutput += '<p class="m-0">' + line + '</p>';
+      suricataOutput += '<p class="m-0">' + escapeHtml(line) + '</p>';
     });
 
     $('#messages').append('<div class="card border-info bg-transparent m-1"><div class="card-header text-info lead">Suricata output</div><div class="card-body overflow-auto text-nowrap"><p class="card-text">' + suricataOutput + '</p></div></div>');
-  
-    toast.hide();
-    if (submitted) {
+    $('#messages').append(issuesCard(data.issues));
+
+    if (isSubmission) {
       bootstrap.Toast.getOrCreateInstance(toastLiveSubmitAnalyzed).show();
     } else {
       bootstrap.Toast.getOrCreateInstance(toastLiveCheckAnalyzed).show();
     }
+  }).fail((jqXHR) => {
+    toast.hide();
+
+    if (requestId != lastRequestId) {
+      return
+    }
+
+    // Nothing was saved, so allow the same rule to be checked or submitted again.
+    lastRule = previousRule;
+    submitted = previousSubmitted;
+    manageButton();
+
+    // Rejections (e.g. submitting too quickly) explain themselves, other errors return an HTML page.
+    var message = [400, 429].includes(jqXHR.status) ? jqXHR.responseText : 'Something went wrong. Please try again.';
+    $('#messages').html('<div class="card border-danger bg-transparent m-1"><div class="card-header text-danger lead">Rule was not ' + (isSubmission ? 'submitted' : 'checked') + '</div><div class="card-body"><p class="card-text">' + escapeHtml(message) + '</p></div></div>');
   });
 
   checkStatus()
@@ -149,28 +217,28 @@ function checkStatus() {
 
         if ((lastSubmissionNull == true) & (result == null)) {
           testResultMsg = "No submission was found, submit something to see test results.";
-          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-info p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-question" role="status"></i><em class="text-white">' + test.title + '</em></div></span>')
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-info p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-question" role="status"></i><em class="text-white">' + escapeHtml(test.title) + '</em></div></span>')
         } else if ((lastSubmissionNull == false) & (result == null)) {
           pendingResults = true;
           testResultMsg = "Tests are currently running. Results will appear automatically once completed.";
-          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-info p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><div class="spinner-border spinner-border-sm" role="status"></div><em class="text-white">' + test.title + '</em></div></span>')
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-info p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><div class="spinner-border spinner-border-sm" role="status"></div><em class="text-white">' + escapeHtml(test.title) + '</em></div></span>')
         } else if (result.status == "Failure") {
           if (test.expected) {
             testResultMsg = "This test was failed since the rule raised zero alerts, whereas one is expected.";
           } else {
             testResultMsg = "This test was failed since the rule raised alerts whereas zero alerts are expected.";
           }
-          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-danger p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-x-lg" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + test.title + '</em></a></div></span>')
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-danger p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-x-lg" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
         } else if (result.status == "Warning") {
           testResultMsg = "This test was passed with a warning since the rule raised more than one alert, whereas only one alert is expected.";
-          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-warning p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-x" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + test.title + '</em></a></div></span>')
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-warning p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-x" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
         } else if (result.status == "Success") {
           if (test.expected) {
             testResultMsg = "This test was passed successfully since the rule raised exactly one alert as expected.";
           } else {
             testResultMsg = "This test was passed successfully since the rule raised zero alerts as expected.";
           }
-          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-success p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-check" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + test.title + '</em></a></div></span>')
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-success p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-check" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
         }
       });
 

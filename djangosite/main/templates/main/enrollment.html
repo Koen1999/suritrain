@@ -1,0 +1,32 @@
+{% comment %}
+Explains what taking part means. Shown on the home page and next to the registration form.
+Keep it in line with what the platform actually stores and shows to others.
+{% endcomment %}
+<h3 class="pt-4">What you will do</h3>
+<p>
+    Step into the shoes of a detection engineer. In each scenario, you investigate real network traffic of an attack and write Suricata rules that detect it.
+    Your rules are tested right away against both malicious and benign traffic, so you can keep improving them, collect points, and climb the leaderboard.
+    It is a fun, hands-on way to learn how network intrusion detection works.
+</p>
+
+<h3 class="pt-4">What taking part means</h3>
+<ul>
+    <li><strong>Your username is shown on the leaderboard.</strong> Other participants can see it together with your score and when you obtained it. Pick any name you like: it does not have to be your real name.</li>
+    <li><strong>We store what you do in the exercise.</strong> This includes every rule you check or submit, when you did so, and the test results. The organizers can see this to follow along and help you.</li>
+    <li><strong>We store your email address</strong> to contact you about the exercise. It is not shown to other participants.</li>
+    {% if REGISTRATION_ALLOWED %}
+    <li><strong>You decide about research.</strong> When you register, we ask whether your data may be used anonymously for research on how detection rules are written. You can take part either way.</li>
+    {% endif %}
+</ul>
+
+<h3 class="pt-4">How to take part</h3>
+<ol>
+    {% if REGISTRATION_ALLOWED %}
+    <li>Register with {% if REGISTRATION_PASSWORD %}the registration code you received from the organizers, {% endif %}your email address, and a username of your choice.</li>
+    {% else %}
+    <li>Log in with the username and password you received from the organizers.</li>
+    {% endif %}
+    <li>Install <a href="https://www.wireshark.org/download.html" rel="nofollow" target="_blank">Wireshark</a> to investigate the network traffic. You do not need to install Suricata.</li>
+    <li>Open a scenario, download its network traffic (PCAP), and look for what sets the attack apart.</li>
+    <li>Write a rule. Use <em>Check</em> to get feedback on the rule itself, and <em>Submit</em> to test it and earn points.</li>
+</ol>

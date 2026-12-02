@@ -1,4 +1,4 @@
-FROM ubuntu:22.04
+FROM ubuntu:26.04
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         apt-utils \
@@ -10,20 +10,15 @@ RUN apt-get update \
         gnupg \
         libssl-dev \
         libffi-dev \
-        libpcre3-dev \
+        libpcre2-dev \
         nano \
+        nodejs \
+        npm \
         python3 \
         python3-dev \
         python3-pip \
         python3-venv \
         software-properties-common \
-    && apt-get upgrade -y \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
-        nodejs \
     && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
@@ -43,11 +38,10 @@ RUN mkdir /venv
 RUN python3 -m venv /venv
 RUN /venv/bin/python3 -m pip install --upgrade --prefer-binary --compile pip \
     && /venv/bin/python3 -m pip install --upgrade --prefer-binary --compile \
-    buildtools \
     setuptools \
     wheel \
     && /venv/bin/python3 -m pip cache purge
-ENV PYTHONUNBUFFERED 1
+ENV PYTHONUNBUFFERED=1
 
 ADD requirements.txt /djangosite/
 RUN /venv/bin/python3 -m pip install --prefer-binary --compile -r requirements.txt \

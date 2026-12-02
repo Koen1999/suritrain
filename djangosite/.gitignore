@@ -8,6 +8,4 @@ djangosite/static/css/*
 
 djangosite/media/retrieved/*
 
-djangosite/main/migrations/
-
 djangosite/db.sqlite3

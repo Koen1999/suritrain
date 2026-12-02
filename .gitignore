@@ -1,3 +1,13 @@
 **/__pycache__
 .pytest_cache
 PCAPS.zip
+# Local configuration with secrets (see .env.example)
+.env
+# Generated from the *.conf.template files when nginx starts
+nginx/sites-enabled/suritrain.conf
+nginx/sites-enabled/suritrain.d/pgadmin.conf
+nginx/sites-enabled/suritrain.d/redirect.conf
+nginx/sites-enabled/suritrain.d/security.conf
+nginx/sites-enabled/suritrain.d/ssl.conf
+nginx/sites-enabled/suritrain.d/ssl_letsencrypt.conf
+nginx/sites-enabled/suritrain.d/umami.conf

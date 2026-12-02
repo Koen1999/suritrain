@@ -15,12 +15,13 @@ import warnings
 import deepmerge
 import psutil
 import yaml
+from django.conf import settings
 from django.db import close_old_connections, transaction
 
 from .models import Pcap, Result, Submission, Test
 from .utils import format_rule
 
-PCAP_HOST_URL = "https://ctf.anonymized.net"
+PCAP_HOST_URL = settings.PCAP_HOST_URL
 N_WORKERS = int(os.environ.get("N_WORKERS", math.floor(os.cpu_count() * 0.85)))
 WORKER_NICENESS = 5
 

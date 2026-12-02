@@ -2,17 +2,17 @@
 {% load static %}
 
 {% block title %}
-ANONYMIZED - CTF Website - Register
+SuriTrain - Register
 {% endblock %}
 {% block title2 %}
-ANONYMIZED - CTF Website - Register
+SuriTrain - Register
 {% endblock %}
 
 {% block description %}
 {% endblock %}
 
 {% block keywords %}
-Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, ANONYMIZED
+Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, SuriTrain
 {% endblock %}
 
 {% block opengraph %}
@@ -25,6 +25,10 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
 <div class="container-sm">
     <div class="row justify-content-center">
         <div class="col-sm-6">
+            {% include "main/enrollment.html" %}
+        </div>
+        <div class="col-sm-6">
+            <h3 class="pt-4">Register</h3>
             {% if form.errors %}
             <p class="text-warning">The registration form contains errors. Please try again.</p>
             {% endif %}
@@ -49,7 +53,8 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
                 </div>
                 <div class="form-group my-1">
                     <label for="id_username">Username</label>
-                    <input type="text" class="form-control" name="username" value="{{form.username.value|default_if_none:""}}" autocapitalize="none" autocomplete="username" maxlength="32" required="" id="id_username" placeholder="Enter username">
+                    <input type="text" class="form-control" name="username" value="{{form.username.value|default_if_none:""}}" autocapitalize="none" autocomplete="username" maxlength="32" required="" id="id_username" placeholder="Enter username" aria-describedby="username_help">
+                    <div class="form-text" id="username_help">Shown to other participants on the leaderboard. It does not have to be your real name.</div>
                     <div class="text-warning mt-2">
                         {{ form.username.errors }}
                     </div>
@@ -91,7 +96,7 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
                 <input type="hidden" name="next" value="{{ next }}">
             </form>
 
-            <p>If you forgot your password or have other questions, please <a href="mailto:ANONYMIZED">contact the organizers</a>.</p>
+            <p>If you forgot your password or have other questions, please {% if SURITRAIN_CONTACT_EMAIL %}<a href="mailto:{{ SURITRAIN_CONTACT_EMAIL }}">contact the organizers</a>{% else %}contact the organizers{% endif %}.</p>
         </div>
     </div>
 </div>

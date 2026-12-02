@@ -7,14 +7,10 @@ import os
 import re
 from typing import Union
 
-import idstools
-import idstools.rule
-import matplotlib
+import matplotlib.category
 import matplotlib.lines
-import matplotlib.pyplot
 import pandas
 import seaborn
-import suricata_check
 from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
@@ -30,17 +26,18 @@ from django.http import (
     HttpResponseNotAllowed,
     HttpResponseNotFound,
     HttpResponseRedirect,
-    HttpResponseServerError,
     JsonResponse,
 )
 from django.template import loader
 from django.urls import reverse
-from django.views.decorators.csrf import csrf_exempt
+from matplotlib.figure import Figure
 
 from .forms import RegisterForm
 from .management.commands.dashboard import get_dashboard_dataframes
 from .models import Result, Scenario, Submission, Test, UserPreferences
 from .utils import (
+    DESIGN_PRINCIPLES,
+    analyze_rule,
     delete_cache,
     format_rule_html,
     get_previous_and_next_user_scenarios,
@@ -50,9 +47,20 @@ from .utils import (
     validate_rule,
 )
 
+# Minimum number of seconds between submissions that run tests. Checking a rule is not limited.
 SUBMIT_RATE_LIMIT = 5
+# Matches the maximum length of Submission.rule.
+MAX_RULE_LENGTH = 4096
 
 logger = logging.getLogger(__name__)
+
+
+def figure_to_base64_png(fig: Figure) -> str:
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight", dpi=600)
+    encoded = base64.b64encode(buf.getvalue()).decode("utf-8").replace("\n", "")
+    buf.close()
+    return encoded
 
 
 def index(request: HttpRequest) -> HttpResponse:
@@ -288,50 +296,6 @@ def scenario_test(request: HttpRequest, scenario_id: int, test_id: int) -> HttpR
     return HttpResponse(template.render(context, request))
 
 
-@csrf_exempt
-def check(request: HttpRequest) -> HttpResponse:
-    if request.method != "POST":
-        return HttpResponseNotAllowed(["POST"])
-
-    if "rule" not in request.POST:
-        return HttpResponseBadRequest("Field `rule` missing")
-    rule = request.POST["rule"]
-
-    include = None
-    if "include" in request.POST:
-        include = request.POST["include"]
-
-    has_errors, output = validate_rule(rule)
-
-    issues = []
-    try:
-        parsed_rule = idstools.rule.parse(rule)
-        issues = [
-            {"code": issue.code, "message": issue.message}
-            for issue in suricata_check.analyze_rule(
-                parsed_rule,
-                checkers=suricata_check.get_checkers(include=((include or "Q.*"),)),
-            ).issues
-        ]
-    except suricata_check.utils.checker_typing.InvalidRuleError:
-        return HttpResponseBadRequest("Invalid and unparseable rule")
-    except:  # noqa: E722
-        return HttpResponseServerError("suricata-check failure")
-
-    response = JsonResponse(
-        {
-            "formatted": format_rule_html(rule),
-            "has_errors": has_errors,
-            "output": output,
-            "issues": issues,
-        }
-    )
-
-    response.headers["Access-Control-Allow-Origin"] = "*"
-
-    return response
-
-
 @login_required(login_url="/login")
 def submit(request: HttpRequest, scenario_id: int) -> HttpResponse:
     if request.method != "POST":
@@ -341,6 +305,10 @@ def submit(request: HttpRequest, scenario_id: int) -> HttpResponse:
         return HttpResponseBadRequest("Field `rule` missing")
     rule = request.POST["rule"]
     rule = rule.replace("“", '"').replace("”", '"')
+    if len(rule) > MAX_RULE_LENGTH:
+        return HttpResponseBadRequest(
+            f"Rules may contain at most {MAX_RULE_LENGTH} characters."
+        )
 
     try:
         scenario = Scenario.objects.get(pk=scenario_id)
@@ -353,41 +321,31 @@ def submit(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
     user = request.user
 
-    most_recent_submission = (
-        Submission.objects.filter(scenario=scenario, user=user)
-        .order_by("-submitted_at")
-        .first()
-    )
-    if most_recent_submission is not None:
-        seconds_since_last_submission = (
-            most_recent_submission.submitted_at
-            - datetime.datetime.now(tz=most_recent_submission.submitted_at.tzinfo)
-        ).seconds
-        if seconds_since_last_submission < SUBMIT_RATE_LIMIT:
-            return HttpResponse(
-                "Submissions are allowed at most once every {} seconds.".format(
-                    SUBMIT_RATE_LIMIT
-                ),
-                status=429,
-            )
+    check_only = request.POST.get("check_only") == "true"
 
-    check_only = False
-    if "check_only" in request.POST:
-        check_only = request.POST["check_only"] == "true"
+    # Only submissions that run tests are limited, so a rule can be submitted right after checking it.
+    if not check_only:
+        most_recent_submission = (
+            Submission.objects.filter(scenario=scenario, user=user, check_only=False)
+            .order_by("-submitted_at")
+            .first()
+        )
+        if most_recent_submission is not None:
+            seconds_since_last_submission = (
+                datetime.datetime.now(tz=most_recent_submission.submitted_at.tzinfo)
+                - most_recent_submission.submitted_at
+            ).total_seconds()
+            if seconds_since_last_submission < SUBMIT_RATE_LIMIT:
+                return HttpResponse(
+                    "Submissions are allowed at most once every {} seconds.".format(
+                        SUBMIT_RATE_LIMIT
+                    ),
+                    status=429,
+                )
 
     has_errors, output = validate_rule(rule)
 
-    # issues = []
-    # try:
-    #     parsed_rule = idstools.rule.parse(rule)
-    #     issues = [
-    #         {"code": issue.code, "message": issue.message}
-    #         for issue in suricata_check.analyze_rule(
-    #             parsed_rule, checkers=suricata_check.get_checkers(include=("M.*",))
-    #         ).issues
-    #     ]
-    # except:
-    #     pass
+    issues = analyze_rule(rule)
 
     submission = Submission(
         rule=rule,
@@ -410,7 +368,7 @@ def submit(request: HttpRequest, scenario_id: int) -> HttpResponse:
             "formatted": format_rule_html(rule),
             "has_errors": has_errors,
             "output": output,
-            # "suricata_check": issues,
+            "issues": issues,
         }
     )
 
@@ -529,7 +487,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         template = loader.get_template("main/dashboard_loading.html")
         context = {}
         return HttpResponse(template.render(context, request))
-    participant_df, rule_df, result_df, update_df, change_df = result
+    participant_df, rule_df, result_df, change_df = result
 
     rule_errors = {}
     participant_errors = {}
@@ -643,7 +601,8 @@ def dashboard(request: HttpRequest) -> HttpResponse:
                     ignore_index=True,
                 )
 
-    fig, ax = matplotlib.pyplot.subplots(figsize=(8, 4))
+    fig = Figure(figsize=(8, 4))
+    ax = fig.subplots()
 
     palette = seaborn.color_palette()
 
@@ -666,12 +625,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         custom_lines, custom_labels, loc="upper right", bbox_to_anchor=(0.85, 0.85)
     )
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", dpi=600)
-    image_boxplot_precision_recall_base64 = (
-        base64.b64encode(buf.getvalue()).decode("utf-8").replace("\n", "")
-    )
-    buf.close()
+    image_boxplot_precision_recall_base64 = figure_to_base64_png(fig)
 
     template = loader.get_template("main/dashboard_classroom.html")
     context = {
@@ -699,12 +653,12 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
         template = loader.get_template("main/dashboard_loading.html")
         context = {}
         return HttpResponse(template.render(context, request))
-    participant_df, rule_df, result_df, update_df, change_df = result
+    participant_df, rule_df, result_df, change_df = result
 
     best_submissions = rule_df[
         (rule_df["Final Best Submission During CTF"])
     ].index.to_list()
-    df = result_df[result_df["Rule ID"].apply(lambda x: x in best_submissions)]
+    df = result_df[result_df["Rule ID"].isin(best_submissions)]
 
     df["Result Numeric"] = df.apply(
         lambda x: (
@@ -719,7 +673,8 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
         ["Result Numeric", "Test Hidden", "Test Malicious", "Test"]
     )
 
-    fig, ax = matplotlib.pyplot.subplots(figsize=(16, 4))
+    fig = Figure(figsize=(16, 4))
+    ax = fig.subplots()
 
     plot_df = scenario_df.copy()
     plot_df["Test"] = plot_df.apply(
@@ -747,35 +702,21 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
     ax.set_yticks(range(scenario_df["User ID"].nunique() + 1))
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", dpi=600)
-    image_tests_success_failure_base64 = (
-        base64.b64encode(buf.getvalue()).decode("utf-8").replace("\n", "")
-    )
-    buf.close()
+    image_tests_success_failure_base64 = figure_to_base64_png(fig)
 
-    code_desc = {
-        "Q000": "No Limited Proxy",
-        "Q001": "No Successful Malicious Action",
-        "Q002": "No Alert Throttling",
-        "Q003": "No Exceptions",
-        "Q004": "No Generalized Characteristic",
-        "Q005": "No Generalized Position",
-    }
+    code_desc = DESIGN_PRINCIPLES
 
     scenario_rule_df = rule_df[
-        rule_df.apply(
-            lambda row: int(row.name) in scenario_df["Rule ID"].astype(int).values,
-            axis=1,
-        )
-    ]
+        rule_df.index.astype(int).isin(scenario_df["Rule ID"].astype(int))
+    ].copy()
 
     for code, desc in code_desc.items():
         scenario_rule_df[desc] = scenario_rule_df["Design Principle Issues"].apply(
             lambda x: code in x
         )
 
-    fig, ax = matplotlib.pyplot.subplots(figsize=(8, 4))
+    fig = Figure(figsize=(8, 4))
+    ax = fig.subplots()
 
     plot_df = scenario_rule_df.reset_index().melt(
         id_vars=["Rule ID"],
@@ -801,31 +742,18 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
     ax.set_xticks(ax.get_xticks())
     ax.set_xticklabels(ax.get_xticklabels(), rotation=0, ha="center")
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", dpi=600)
-    image_design_principle_adherence_base64 = (
-        base64.b64encode(buf.getvalue()).decode("utf-8").replace("\n", "")
-    )
-    buf.close()
+    image_design_principle_adherence_base64 = figure_to_base64_png(fig)
 
     inadhering_rules = {}
     for principle in code_desc.values():
-        inadhering_rules[principle] = []
-        for rule in scenario_rule_df[
-            scenario_rule_df.apply(
-                lambda row: int(row.name)
-                in scenario_rule_df[scenario_rule_df[principle]]
-                .index.astype(int)
-                .values,
-                axis=1,
-            )
-        ]["Rule"].unique():
-            inadhering_rules[principle].append(rule)
+        inadhering_rules[principle] = (
+            scenario_rule_df.loc[scenario_rule_df[principle], "Rule"].unique().tolist()
+        )
 
     best_submissions = rule_df[
         (rule_df["Final Best Submission During CTF"])
     ].index.to_list()
-    df = result_df[result_df["Rule ID"].apply(lambda x: x in best_submissions)]
+    df = result_df[result_df["Rule ID"].isin(best_submissions)]
 
     df["Result Numeric"] = df.apply(
         lambda x: (
@@ -968,7 +896,8 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
     x_col = "User ID"
     y_cols = ["Best Overall Precision During CTF", "Best Overall Recall During CTF"]
 
-    fig, ax = matplotlib.pyplot.subplots(figsize=(16, 4))
+    fig = Figure(figsize=(16, 4))
+    ax = fig.subplots()
 
     # df[x_col] = [str(x) for x in range(len(df.index))]
     df = df.reset_index()
@@ -1011,12 +940,7 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
     custom_labels = y_cols + [f"{y_col} - Mean" for y_col in y_cols]
     ax.legend(custom_lines, custom_labels)
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", dpi=600)
-    image_participant_performance_base64 = (
-        base64.b64encode(buf.getvalue()).decode("utf-8").replace("\n", "")
-    )
-    buf.close()
+    image_participant_performance_base64 = figure_to_base64_png(fig)
 
     template = loader.get_template("main/dashboard_scenario.html")
     context = {
@@ -1055,7 +979,7 @@ def dashboard_scenario_user(
         template = loader.get_template("main/dashboard_loading.html")
         context = {}
         return HttpResponse(template.render(context, request))
-    participant_df, rule_df, result_df, update_df, change_df = result
+    participant_df, rule_df, result_df, change_df = result
 
     x_col = (
         "Normalized Scenario Progression Towards Final Valid Submitted Rule During CTF"
@@ -1065,8 +989,8 @@ def dashboard_scenario_user(
     user_id = user_model.id
     scenario = scenario_model.title
 
-    fig, axs = matplotlib.pyplot.subplots(
-        figsize=(8, 6),
+    fig = Figure(figsize=(8, 6))
+    axs = fig.subplots(
         nrows=2,
         ncols=2,
         gridspec_kw={
@@ -1081,7 +1005,7 @@ def dashboard_scenario_user(
 
     axs[0, 1].remove()
 
-    mask = rule_df["Valid"] & rule_df["Submitted During CTF"]
+    mask = rule_df["Valid"]
 
     extra_mask = rule_df["Scenario"] == scenario
     extra_extra_mask = rule_df["User ID"] == user_id
@@ -1097,9 +1021,8 @@ def dashboard_scenario_user(
 
     # Plot changes in the main window
     plot_df = change_df[
-        change_df["Next Rule ID"].apply(
-            lambda x: x
-            in rule_df.loc[
+        change_df["Next Rule ID"].isin(
+            rule_df.loc[
                 mask & extra_mask & extra_extra_mask & (~rule_df["Multiple Rules"]),
                 x_col,
             ].index
@@ -1122,15 +1045,6 @@ def dashboard_scenario_user(
         if row["Change Type"] == "Removed":
             color = "red"
             marker = "3"
-
-        # update = update_df[update_df["Changes"].apply(lambda x: str(row.name) in x.split(","))].iloc[0]
-        # color="grey"
-        # if (update["Change in Precision"] >= 0.0 and update["Change in Recall"] >= 0.0 and update["Change in F1"] != 0.0):
-        #     color = "green"
-        # if (update["Change in Precision"] <= 0.0 and update["Change in Recall"] <= 0.0 and update["Change in F1"] != 0.0):
-        #     color = "red"
-        # if (update["Change in Precision"] > 0.0 and update["Change in Recall"] < 0.0) or (update["Change in Precision"] < 0.0 and update["Change in Recall"] > 0.0):
-        #     color = "orange"
 
         axs[1, 0].plot(
             row[x_col],
@@ -1186,12 +1100,7 @@ def dashboard_scenario_user(
 
     rules = rule_df.loc[mask & extra_mask & extra_extra_mask, "Rule"].values.tolist()
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", dpi=600)
-    image_engineering_process_base64 = (
-        base64.b64encode(buf.getvalue()).decode("utf-8").replace("\n", "")
-    )
-    buf.close()
+    image_engineering_process_base64 = figure_to_base64_png(fig)
 
     template = loader.get_template("main/dashboard_scenario_user.html")
     context = {

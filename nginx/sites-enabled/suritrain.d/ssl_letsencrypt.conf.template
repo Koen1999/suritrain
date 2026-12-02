@@ -1,0 +1,1 @@
+ssl_trusted_certificate /letsencrypt/live/${SURITRAIN_DOMAIN}/chain.pem;
