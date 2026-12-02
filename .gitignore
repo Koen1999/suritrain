@@ -11,3 +11,9 @@ nginx/sites-enabled/suritrain.d/security.conf
 nginx/sites-enabled/suritrain.d/ssl.conf
 nginx/sites-enabled/suritrain.d/ssl_letsencrypt.conf
 nginx/sites-enabled/suritrain.d/umami.conf
+# Data of the running platform, the placeholder files are already tracked
+djangosite/dumps/
+djangosite_data/logs/
+djangosite_data/media/
+pgadmin_data/
+postgres_data/

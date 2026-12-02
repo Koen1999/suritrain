@@ -2,9 +2,11 @@ import datetime
 import hashlib
 import logging
 import os
+import re
 import subprocess
 import tempfile
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional, TypedDict
 
 import cacheout
@@ -206,7 +208,19 @@ def validate_rule(rule: str) -> tuple[bool, str]:
 
         try:
             result = subprocess.run(
-                ["suricata", "-T", "-v", "-S", path, "-l", log_path],
+                [
+                    "suricata",
+                    "-T",
+                    "-v",
+                    "-S",
+                    path,
+                    "-l",
+                    log_path,
+                    # The cache does not speed up loading a few rules, and participants would see a warning
+                    # when the web server cannot write to it.
+                    "--set",
+                    "detect.sgh-mpm-caching=no",
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -283,6 +297,20 @@ def analyze_rule(rules: str) -> Optional[list[RuleIssue]]:
 
     found.sort(key=lambda item: (-item[0], item[1]["line"], item[1]["code"]))
     return [issue for _, issue in found]
+
+
+def get_user_handout(user: User) -> Optional[Path]:
+    """Get the handout for the user's experiment group, or None if there is no group or file."""
+    groups = user.groups.filter(name__startswith="Experiment Group - ")
+    for name in groups.order_by("name").values_list("name", flat=True):
+        match = re.fullmatch(r"Experiment Group - ([0-9]+)", name)
+        if match is None:
+            continue
+        path = settings.HANDOUT_DIR / f"group{int(match[1])}" / "handout.pdf"
+        if path.is_file():
+            return path
+
+    return None
 
 
 def get_user_scenario_hash(user: AbstractBaseUser, scenario: Scenario) -> str:

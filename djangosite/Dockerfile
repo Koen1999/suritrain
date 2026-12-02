@@ -48,11 +48,16 @@ RUN /venv/bin/python3 -m pip install --prefer-binary --compile -r requirements.t
     && /venv/bin/python3 -m pip cache purge
 
 
-ADD package.json package-lock.json /djangosite/
+# Installed outside /djangosite, because Docker Compose mounts the source code over that directory.
+# The scripts in package.json use NODE_MODULES to build the styles when the container starts.
+WORKDIR /npm
+ADD package.json package-lock.json /npm/
 RUN npm install --omit=dev \
     && npm upgrade --omit=dev \
     && npm audit fix --force \
     && npm cache clean --force
+ENV NODE_MODULES=/npm/node_modules
+WORKDIR /djangosite
 
 RUN useradd -ms /bin/bash uwsgi
 RUN usermod -aG www-data uwsgi

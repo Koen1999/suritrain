@@ -93,6 +93,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: ci
           PGADMIN_DEFAULT_PASSWORD: ci
+          UMAMI_APP_SECRET: ci
         run: |
           cp .env.example .env
           docker compose -f docker-compose.yml config --quiet

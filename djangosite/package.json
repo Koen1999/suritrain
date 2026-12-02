@@ -1,8 +1,8 @@
 {
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "sass:release": "sass -q --load-path=node_modules/ --style=compressed static/scss/theme.scss static/css/theme.css",
-    "preparestatic": "cp node_modules/bootstrap/dist/js/* static/js/ && cp node_modules/@popperjs/core/dist/umd/* static/js/ && cp node_modules/jquery/dist/* static/js/ && cp -r node_modules/bootstrap-icons/font/* static/font/"
+    "sass:release": "${NODE_MODULES:-node_modules}/.bin/sass -q --load-path=${NODE_MODULES:-node_modules}/ --style=compressed static/scss/theme.scss static/css/theme.css",
+    "preparestatic": "cp ${NODE_MODULES:-node_modules}/bootstrap/dist/js/* static/js/ && cp ${NODE_MODULES:-node_modules}/@popperjs/core/dist/umd/* static/js/ && cp ${NODE_MODULES:-node_modules}/jquery/dist/* static/js/ && cp -r ${NODE_MODULES:-node_modules}/bootstrap-icons/font/* static/font/"
   },
   "dependencies": {
     "bootstrap": "^5.1.3",

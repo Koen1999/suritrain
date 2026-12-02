@@ -25,8 +25,8 @@ server {
 }
 
 server {
-    listen          443 ssl;
-    listen          [::]:443 ssl;
+    listen          443 ssl ${NGINX_HTTPS_OPTIONS};
+    listen          [::]:443 ssl ${NGINX_HTTPS_OPTIONS};
     server_name     pgadmin.${SURITRAIN_DOMAIN} pgadmin.localhost;
     include sites-enabled/suritrain.d/ssl*.conf;
 

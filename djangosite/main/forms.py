@@ -15,16 +15,6 @@ class RegisterForm(UserCreationForm):
         widget=forms.TextInput(),
     )
 
-    informed_consent = forms.ChoiceField(
-        choices={"false": False, "true": True},
-        required=True,
-        widget=forms.RadioSelect(),
-    )
-
-    @property
-    def accept_informed_consent(self) -> bool:
-        return self.cleaned_data.get("informed_consent") == "true"
-
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         if not settings.REGISTRATION_PASSWORD:
@@ -43,8 +33,6 @@ class RegisterForm(UserCreationForm):
             "password1",
             "password2",
             "email",
-            # "accept_informed_consent",
-            "informed_consent",
             "code",
         ]
         field_classes = {"username": UsernameField}

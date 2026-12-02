@@ -115,6 +115,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "djangosite.context_processors.handout",
                 "djangosite.context_processors.platform_settings",
             ],
         },
@@ -140,7 +141,8 @@ DATABASES = {
         "OPTIONS": {
             "pool": {
                 "min_size": 1,
-                "max_size": 2,
+                # One connection for each thread of a web server process.
+                "max_size": max(2, int(env_str("UWSGI_THREADS", "2"))),
                 "timeout": 10,
             },
         },
@@ -296,6 +298,8 @@ REGISTRATION_LEADERBOARD_GROUP: str = env_str(
 # The group participants are assigned to when they register themselves. This option is only relevant to
 # uniquely identify experiment groups in postprocessing the collected data for research.
 REGISTRATION_EXPERIMENT_GROUP: str = "Experiment Group - 1"
+# Contains the handout of each experiment group, e.g. group1/handout.pdf for "Experiment Group - 1".
+HANDOUT_DIR: Path = BASE_DIR / "handouts"
 
 # True if scenarios should be presented in a random order, mostly relevant to scientific experiments.
 # False if you want to present them in the order they are added to the database after the provided priority.

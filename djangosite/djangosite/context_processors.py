@@ -1,7 +1,19 @@
 from typing import Any
 
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.http import HttpRequest
+
+from main.utils import get_user_handout
+
+
+def handout(request: HttpRequest) -> dict[str, Any]:
+    # A function, so that the lookup only happens in templates that use it.
+    def has_handout() -> bool:
+        user = request.user
+        return isinstance(user, User) and get_user_handout(user) is not None
+
+    return {"has_handout": has_handout}
 
 
 def platform_settings(request: HttpRequest) -> dict[str, Any]:  # noqa: ARG001

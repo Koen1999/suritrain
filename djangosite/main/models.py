@@ -1,6 +1,8 @@
-from typing import Optional
+from functools import partial
+from typing import Any, Optional
 
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.db.models import (
     CASCADE,
     BooleanField,
@@ -15,6 +17,8 @@ from django.db.models import (
     URLField,
 )
 from django.db.models.manager import BaseManager
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 
 class Pcap(Model):
@@ -30,6 +34,21 @@ class Pcap(Model):
 
     def __str__(self) -> str:
         return str(self.title)
+
+
+def _delete_unused_pcap_file(pcap: Pcap) -> None:
+    if not Pcap.objects.filter(pcap=pcap.pcap.name).exists():
+        pcap.pcap.storage.delete(pcap.pcap.name)
+
+
+@receiver(post_delete, sender=Pcap)
+def delete_pcap_file(instance: Pcap, **kwargs: Any) -> None:
+    """Delete the file of a deleted PCAP, since Django leaves it in the media folder.
+
+    This waits for the commit, so that the file is kept when the deletion is rolled back.
+    """
+    if instance.pcap:
+        transaction.on_commit(partial(_delete_unused_pcap_file, instance), robust=True)
 
 
 class Scenario(Model):
@@ -134,11 +153,3 @@ class Result(Model):
     class Meta:
         verbose_name_plural = "results"
         ordering = ["-generated_at"]
-
-
-class UserPreferences(Model):
-    user = ForeignKey(User, on_delete=CASCADE)
-    research_consent = BooleanField(default=False)
-
-    class Meta:
-        verbose_name_plural = "user preferences"

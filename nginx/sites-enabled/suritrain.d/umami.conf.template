@@ -26,8 +26,8 @@ server {
 }
 
 server {
-    listen          443 ssl;
-    listen          [::]:443 ssl;
+    listen          443 ssl ${NGINX_HTTPS_OPTIONS};
+    listen          [::]:443 ssl ${NGINX_HTTPS_OPTIONS};
     server_name     umami.${SURITRAIN_DOMAIN} umami.localhost;
     include sites-enabled/suritrain.d/ssl*.conf;
 

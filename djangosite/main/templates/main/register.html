@@ -61,35 +61,16 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
                 </div>
                 <div class="form-group my-1">
                     <label for="id_password1">Password</label>
-                    <input type="password" class="form-control" name="password1" autocapitalize="none" autocomplete="current-password" required="" id="id_password1" placeholder="Enter password">
+                    <input type="password" class="form-control" name="password1" autocapitalize="none" autocomplete="new-password" required="" id="id_password1" placeholder="Enter password">
                     <div class="text-warning mt-2">
                         {{ form.password1.errors }}
                     </div>
                 </div>
                 <div class="form-group my-1">
                     <label for="id_password2">Confirm Password</label>
-                    <input type="password" class="form-control" name="password2" autocapitalize="none" required="" id="id_password2" placeholder="Repeat password">
+                    <input type="password" class="form-control" name="password2" autocapitalize="none" autocomplete="new-password" required="" id="id_password2" placeholder="Repeat password">
                     <div class="text-warning mt-2">
                         {{ form.password2.errors }}
-                    </div>
-                </div>
-                <div class="form-group my-1">
-                    <label class="form-check-label">I give permission to use data submitted through this platform anonymously for research to learn more about how intrusion detection rules are written and the effects thereof.
-                    </label>
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="informed_consent" {% if form.informed_consent.value == "true" %}checked{% endif %} id="id_option_accept_informed_consent" value="true">
-                        <label class="form-check-label" for="id_option_accept_informed_consent">
-                            I give permission.
-                        </label>
-                    </div>
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="informed_consent" {% if form.informed_consent.value == "false" %}checked{% endif %} id="id_option_deny_informed_consent" value="false">
-                        <label class="form-check-label" for="id_option_deny_informed_consent">
-                            I do not give permission.
-                        </label>
-                    </div>
-                    <div class="text-warning mt-2">
-                        {{ form.informed_consent.errors }}
                     </div>
                 </div>
                 <button type="submit" class="btn btn-primary my-1">Submit</button>

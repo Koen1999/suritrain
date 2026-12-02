@@ -5,6 +5,7 @@ var submitted = false;
 var checkingStatus = false;
 var lastStatusHash = null;
 var lastRequestId = 0;
+var lastFeedbackId = 0;
 var lastSubmissionNull = false;
 
 var tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]')
@@ -14,6 +15,7 @@ var toastLiveCheck = document.getElementById('liveToastCheck')
 var toastLiveSubmit = document.getElementById('liveToastSubmit')
 var toastLiveCheckAnalyzed = document.getElementById('liveToastCheckAnalyzed')
 var toastLiveSubmitAnalyzed = document.getElementById('liveToastSubmitAnalyzed')
+var toastLiveRejected = document.getElementById('liveToastRejected')
 
 var nextScenarioAvailable = null;
 var toastLiveNextScenario = document.getElementById('liveToastNextScenario')
@@ -124,10 +126,11 @@ function submitScenario(e) {
       }
     }
 
-    // Do not overwrite the feedback on a more recent check or submission.
-    if (requestId != lastRequestId) {
+    // Do not overwrite the feedback on a more recent check or submission. Rejected ones have no feedback.
+    if (requestId < lastFeedbackId) {
       return
     }
+    lastFeedbackId = requestId;
 
     if (data.formatted == null) {
       $('#formatted-rule').html("<p>Submitted rule contained invalid syntax.</p>");
@@ -164,6 +167,13 @@ function submitScenario(e) {
   }).fail((jqXHR) => {
     toast.hide();
 
+    // Rejections (e.g. submitting too quickly) explain themselves, other errors return an HTML page.
+    // Shown as a toast, so that the feedback on the previous check or submission stays in place.
+    var message = [400, 429].includes(jqXHR.status) ? jqXHR.responseText : 'Something went wrong. Please try again.';
+    $('#rejected-title').text('Rule was not ' + (isSubmission ? 'submitted' : 'checked'));
+    $('#rejected-message').text(message);
+    bootstrap.Toast.getOrCreateInstance(toastLiveRejected).show();
+
     if (requestId != lastRequestId) {
       return
     }
@@ -172,10 +182,6 @@ function submitScenario(e) {
     lastRule = previousRule;
     submitted = previousSubmitted;
     manageButton();
-
-    // Rejections (e.g. submitting too quickly) explain themselves, other errors return an HTML page.
-    var message = [400, 429].includes(jqXHR.status) ? jqXHR.responseText : 'Something went wrong. Please try again.';
-    $('#messages').html('<div class="card border-danger bg-transparent m-1"><div class="card-header text-danger lead">Rule was not ' + (isSubmission ? 'submitted' : 'checked') + '</div><div class="card-body"><p class="card-text">' + escapeHtml(message) + '</p></div></div>');
   });
 
   checkStatus()

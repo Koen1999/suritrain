@@ -56,6 +56,9 @@ vars:
     TELNET_SERVERS: $HOME_NET
 stats:
   enabled: no
+detect:
+  # Caching does not speed up loading a few rules, and the cache would grow with every new rule.
+  sgh-mpm-caching: no
 outputs:
   - fast:
       enabled: yes

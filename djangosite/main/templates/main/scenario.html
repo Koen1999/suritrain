@@ -164,6 +164,15 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
         Rule has been checked, formatted, and saved. Test results will appear automatically once tests have been run.
       </div>
     </div>
+    <div id="liveToastRejected" class="toast" role="alert" aria-live="assertive" aria-atomic="true">
+      <div class="toast-header text-bg-danger">
+        <i class="bi bi-x-octagon-fill me-1"></i>
+        <strong class="me-auto" id="rejected-title">Rule was not submitted</strong>
+        <small>now</small>
+        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+      </div>
+      <div class="toast-body" id="rejected-message"></div>
+    </div>
     <div id="liveToastNextScenario" class="toast" role="alert" aria-live="assertive" aria-atomic="true">
       <div class="toast-header text-bg-primary" style="--bs-bg-opacity: .5;">
         <i class="bi bi-info-circle-fill"></i>

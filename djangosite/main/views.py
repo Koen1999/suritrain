@@ -3,9 +3,7 @@ import datetime
 import io
 import json
 import logging
-import os
 import re
-from typing import Union
 
 import matplotlib.category
 import matplotlib.lines
@@ -15,7 +13,6 @@ from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import Group, User
-from django.core.exceptions import ObjectDoesNotExist
 from django.forms import model_to_dict
 from django.http import (
     FileResponse,
@@ -34,13 +31,14 @@ from matplotlib.figure import Figure
 
 from .forms import RegisterForm
 from .management.commands.dashboard import get_dashboard_dataframes
-from .models import Result, Scenario, Submission, Test, UserPreferences
+from .models import Result, Scenario, Submission, Test
 from .utils import (
     DESIGN_PRINCIPLES,
     analyze_rule,
     delete_cache,
     format_rule_html,
     get_previous_and_next_user_scenarios,
+    get_user_handout,
     get_user_ordered_scenarios,
     get_user_scores,
     is_scenario_unlocked,
@@ -94,11 +92,6 @@ def register(request: HttpRequest) -> HttpResponse:
             )
 
             user.save()
-
-            user_preferences = UserPreferences()
-            user_preferences.user = user
-            user_preferences.research_consent = form.accept_informed_consent
-            user_preferences.save()
 
             login(request, user)
             return HttpResponseRedirect("/")
@@ -458,22 +451,12 @@ def status(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
 
 @login_required(login_url="/login")
-def handout(request: HttpRequest) -> Union[FileResponse, HttpResponseForbidden]:
-    try:
-        user_group_id = int(
-            User.objects.get(pk=request.user.pk)
-            .groups.get(name__contains="Experiment Group - ")
-            .name.replace("Experiment Group - ", "")
-        )
-    except ObjectDoesNotExist:
-        user_group_id = None
+def handout(request: HttpRequest) -> FileResponse | HttpResponseNotFound:
+    path = get_user_handout(User.objects.get(pk=request.user.pk))
+    if path is None:
+        return HttpResponseNotFound("There is no handout available for you")
 
-    if os.path.exists(f"handouts/group{user_group_id}"):
-        path = f"handouts/group{user_group_id}/handout.pdf"
-    else:
-        return HttpResponseForbidden("You are not allowed to download the handout")
-
-    return FileResponse(open(path, "rb"), as_attachment=True)
+    return FileResponse(path.open("rb"), as_attachment=True)
 
 
 @login_required(login_url="/login")

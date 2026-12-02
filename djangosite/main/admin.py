@@ -1,8 +1,60 @@
-from django.contrib import admin
-from django.db.models.query import QuerySet
+from typing import Any
 
-from .models import Pcap, Result, Scenario, Submission, Test, UserPreferences
+from django.contrib import admin
+from django.contrib.auth.admin import UserAdmin as DefaultUserAdmin
+from django.contrib.auth.models import User
+from django.db import router
+from django.db.models import Model
+from django.db.models.deletion import Collector
+from django.db.models.query import QuerySet
+from django.http import HttpRequest
+
+from .models import Pcap, Result, Scenario, Submission, Test
 from .utils import validate_rule
+
+
+class DeletionSummaryMixin:
+    """Summarize a deletion with the number of objects, instead of listing every related object.
+
+    By default, the admin loads all related objects to list them, including the full Suricata output
+    of each result. That takes gigabytes of memory when deleting users with many submissions.
+    """
+
+    MAX_LISTED = 100
+
+    def get_deleted_objects(
+        self, objs: Any, request: HttpRequest
+    ) -> tuple[list[str], dict[str, int], set[str], list[str]]:
+        n_selected = len(objs)
+        if n_selected == 0:
+            return [], {}, set(), []
+
+        collector = Collector(using=router.db_for_write(type(objs[0])), origin=objs)
+        collector.collect(objs)
+        counts: dict[type[Model], int] = {
+            model: len(instances) for model, instances in collector.data.items()
+        }
+        for queryset in collector.fast_deletes:
+            counts[queryset.model] = counts.get(queryset.model, 0) + queryset.count()
+        counts = {model: count for model, count in counts.items() if count > 0}
+
+        perms_needed = {
+            str(model._meta.verbose_name)
+            for model in counts
+            if admin.site.is_registered(model)
+            and not admin.site.get_model_admin(model).has_delete_permission(request)
+        }
+
+        listed = [str(obj) for obj in objs[: self.MAX_LISTED]]
+        if n_selected > self.MAX_LISTED:
+            listed.append(f"... and {n_selected - self.MAX_LISTED} more")
+
+        return (
+            listed,
+            {str(model._meta.verbose_name_plural): n for model, n in counts.items()},
+            perms_needed,
+            [],
+        )
 
 
 @admin.action(description="Test submissions again")
@@ -24,13 +76,21 @@ def check_validity(
         submission.save()
 
 
+admin.site.unregister(User)
+
+
+@admin.register(User)
+class UserAdmin(DeletionSummaryMixin, DefaultUserAdmin):
+    pass
+
+
 @admin.register(Pcap)
-class PcapAdmin(admin.ModelAdmin):
+class PcapAdmin(DeletionSummaryMixin, admin.ModelAdmin):
     list_display = ("title",)
 
 
 @admin.register(Test)
-class TestAdmin(admin.ModelAdmin):
+class TestAdmin(DeletionSummaryMixin, admin.ModelAdmin):
     list_display = (
         "scenario",
         "expected",
@@ -41,12 +101,12 @@ class TestAdmin(admin.ModelAdmin):
 
 
 @admin.register(Scenario)
-class ScenarioAdmin(admin.ModelAdmin):
+class ScenarioAdmin(DeletionSummaryMixin, admin.ModelAdmin):
     list_display = ("title", "ordering_priority")
 
 
 @admin.register(Submission)
-class SubmissionAdmin(admin.ModelAdmin):
+class SubmissionAdmin(DeletionSummaryMixin, admin.ModelAdmin):
     readonly_fields = ("score", "hidden_score")
     list_display = (
         "scenario",
@@ -65,7 +125,7 @@ class SubmissionAdmin(admin.ModelAdmin):
 
 
 @admin.register(Result)
-class ResultAdmin(admin.ModelAdmin):
+class ResultAdmin(DeletionSummaryMixin, admin.ModelAdmin):
     list_display = (
         "test__scenario",
         "test",
@@ -85,10 +145,6 @@ class ResultAdmin(admin.ModelAdmin):
         "test__hidden",
     ]
 
-
-@admin.register(UserPreferences)
-class UserPreferencesAdmin(admin.ModelAdmin):
-    list_display = (
-        "user",
-        "research_consent",
-    )
+    def get_queryset(self, request: HttpRequest) -> QuerySet[Result]:
+        # These are large and only needed on the page of a single result, which loads them on access.
+        return super().get_queryset(request).defer("yaml", "log", "eve", "fast")
