@@ -27,6 +27,8 @@ def write_parquet_atomically(df: pandas.DataFrame, path: str) -> None:
     os.close(fd)
     try:
         df.to_parquet(tmp_path)
+        # Only the owner can read temporary files, but the web workers run as a different user.
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, path)
     except BaseException:
         os.remove(tmp_path)
@@ -52,7 +54,7 @@ class Command(BaseCommand):
             except Exception:
                 logger.exception("Failed to build the dashboard data")
             else:
-                for name, df in zip(DATAFRAME_NAMES, dataframes):
+                for name, df in zip(DATAFRAME_NAMES, dataframes, strict=True):
                     write_parquet_atomically(
                         df, os.path.join(DASHBOARD_DIR, f"{name}.parquet")
                     )

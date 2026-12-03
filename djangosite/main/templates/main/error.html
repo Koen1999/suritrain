@@ -1,0 +1,14 @@
+{% extends "main/base.html" %}
+
+{% block content %}
+<div class="container-sm text-center py-5">
+    <p class="display-1 fw-bold text-muted mb-0">{% block code %}{% endblock %}</p>
+    <h2>{% block heading %}{% endblock %}</h2>
+    <p class="lead my-4">{% block message %}{% endblock %}</p>
+    {% if user.is_authenticated %}
+    <a href="{% url 'main:scenarios' %}" class="btn btn-primary text-white" role="button">Go to the scenarios</a>
+    {% else %}
+    <a href="{% url 'main:index' %}" class="btn btn-primary text-white" role="button">Go to the home page</a>
+    {% endif %}
+</div>
+{% endblock %}

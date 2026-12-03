@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 logging.getLogger("suricata_check").setLevel(logging.ERROR)
 
 # Result statuses of malicious tests that raised an alert and of benign tests that did not.
-MALICIOUS_DETECTED = ("Success", "Warning")
-BENIGN_PASSED = ("Success",)
+MALICIOUS_DETECTED = (Result.SUCCESS, Result.WARNING)
+BENIGN_PASSED = (Result.SUCCESS,)
 
 Change = tuple[str, Optional[str]]
 Modification = tuple[str, Optional[str], Optional[str]]
@@ -111,6 +111,9 @@ def add_performance(rule_df: pandas.DataFrame) -> None:
         visible_results == rule_df["Scenario"].map(visible_tests)
     )
 
+    # Tests that could not be graded say nothing about the rule.
+    results = results[results["Result"] != Result.ERROR]
+
     # Recall: share of malicious tests that alerted. Precision: share of benign tests without alerts.
     # Both are NaN when a scenario has no tests of the relevant kind (e.g. no hidden benign tests).
     for suffix, tests in (
@@ -174,7 +177,10 @@ def get_seconds_worked(user_rules: pandas.DataFrame, scenario: str) -> pandas.Se
     previous_submitted_at = None
     was_working_on_scenario = False
     for rule_id, rule_scenario, submitted_at in zip(
-        user_rules.index, user_rules["Scenario"], user_rules["submitted_at"]
+        user_rules.index,
+        user_rules["Scenario"],
+        user_rules["submitted_at"],
+        strict=True,
     ):
         is_working_on_scenario = rule_scenario == scenario
         if previous_submitted_at is not None and (
@@ -192,7 +198,7 @@ def get_seconds_worked(user_rules: pandas.DataFrame, scenario: str) -> pandas.Se
 def get_design_principle_issues(rule: str) -> str:
     """Return the comma-separated codes of the design principles that a rule does not adhere to."""
     try:
-        parsed_rule = idstools.rule.parse(rule.replace("\\\n", " ").strip())
+        parsed_rule = suricata_check.rule.parse(rule.replace("\\\n", " ").strip())
         if parsed_rule is None:
             return ""
         issues = suricata_check.analyze_rule(
@@ -252,8 +258,8 @@ def get_participants(
 
     malicious = result_df["Test Malicious"].astype(bool)
     true_positives = count(malicious & result_df["Result"].isin(MALICIOUS_DETECTED))
-    false_negatives = count(malicious & (result_df["Result"] == "Failure"))
-    false_positives = count(~malicious & (result_df["Result"] == "Failure"))
+    false_negatives = count(malicious & (result_df["Result"] == Result.FAILURE))
+    false_positives = count(~malicious & (result_df["Result"] == Result.FAILURE))
 
     participant_df["Best Overall Precision During CTF"] = (
         true_positives / (true_positives + false_positives + 1e-10)
@@ -322,9 +328,9 @@ def get_rule_parts(rule: Optional[str]) -> Optional[list[str]]:
             options.append(split)
 
     labels = ("action", "protocol", "src_ip", "src_port", "dst_ip", "dst_port")
-    return [f"{label}:{field.strip()}" for label, field in zip(labels, header)] + [
-        option.strip() for option in options
-    ]
+    return [
+        f"{label}:{field.strip()}" for label, field in zip(labels, header, strict=True)
+    ] + [option.strip() for option in options]
 
 
 def get_option_changes(

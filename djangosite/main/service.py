@@ -1,29 +1,31 @@
 import copy
-import datetime
 import json
 import logging
 import math
 import os
 import random
-import shutil
+import re
 import subprocess
+import tempfile
 import time
-import urllib
 import urllib.request
-import warnings
+from functools import lru_cache
 
 import deepmerge
 import psutil
 import yaml
 from django.conf import settings
 from django.db import close_old_connections, transaction
+from django.utils import timezone
 
 from .models import Pcap, Result, Submission, Test
-from .utils import format_rule
+from .utils import SURICATA_PATH, format_rule
 
 PCAP_HOST_URL = settings.PCAP_HOST_URL
-N_WORKERS = int(os.environ.get("N_WORKERS", math.floor(os.cpu_count() * 0.85)))
+N_WORKERS = int(os.environ.get("N_WORKERS", math.floor((os.cpu_count() or 1) * 0.85)))
 WORKER_NICENESS = 5
+# Seconds between checks whether the workers are still running.
+WORKER_CHECK_INTERVAL = 10
 
 BACKOFF_FACTOR = 1.5
 MAX_SLEEPTIME = 60
@@ -35,8 +37,7 @@ STORE_FAST = True
 MAX_ALERTS = 100
 SURICATA_TIMEOUT = 30
 
-__SURICATA_YAML: dict = yaml.load(
-    """\
+_SURICATA_YAML = """\
 vars:
   address-groups:
     HOME_NET: "any"
@@ -212,9 +213,7 @@ app-layer:
       encryption-handling: full
 pcap-file:
   checksum-checks: no
-""",  # noqa: E501
-    yaml.Loader,
-)
+"""  # noqa: E501
 
 _merger = deepmerge.Merger(
     [
@@ -225,12 +224,54 @@ _merger = deepmerge.Merger(
     ["override"],
 )
 
-default_suricata_yaml: dict = yaml.load(
-    open("/etc/suricata/suricata.yaml", "r"), yaml.Loader
-)
-suricata_yaml = _merger.merge(default_suricata_yaml, copy.deepcopy(__SURICATA_YAML))
+with open("/etc/suricata/suricata.yaml", "r") as suricata_yaml_file:
+    default_suricata_yaml: dict = yaml.safe_load(suricata_yaml_file)
+suricata_yaml = _merger.merge(default_suricata_yaml, yaml.safe_load(_SURICATA_YAML))
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def get_suricata_version() -> str:
+    """Return the version of the installed Suricata, e.g. "8.0.8", or an empty string if unknown."""
+    try:
+        output = subprocess.run(  # noqa: S603
+            [SURICATA_PATH, "-V"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        logger.exception("Failed to determine the Suricata version")
+        return ""
+
+    match = re.search(r"Suricata version (.+?)(?: RELEASE)?\s*$", output, re.MULTILINE)
+    return match[1] if match is not None else ""
+
+
+def read_log(path: str) -> str | None:
+    """Return the contents of a file written by Suricata, or None if it was not written."""
+    try:
+        with open(path, "r", errors="replace") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
+def count_eve_alerts(eve: str) -> int:
+    return sum(json.loads(line)["event_type"] == "alert" for line in eve.splitlines())
+
+
+def grade(expected: bool, n_alerts: int) -> tuple[str, int]:
+    """Return the status and score of a test, given whether it should raise an alert."""
+    if not expected:
+        return (Result.FAILURE, -1) if n_alerts > 0 else (Result.SUCCESS, 0)
+    if n_alerts == 0:
+        return Result.FAILURE, 0
+    if n_alerts > 1:
+        return Result.WARNING, 1
+    return Result.SUCCESS, 2
 
 
 class TestService:
@@ -246,38 +287,37 @@ class TestService:
 
         logger.info("PCAPs have been preloaded for testing.")
 
-        services = [
-            subprocess.Popen(
-                ["/venv/bin/python3", "manage.py", "starttestserviceworker"],
-                preexec_fn=TestService._set_low_priority,  # noqa: PLW1509
-            )
-            for _ in range(N_WORKERS)
-        ]
+        workers = [TestService._start_worker() for _ in range(N_WORKERS)]
 
-        for _ in range(60):
-            time.sleep(1)
+        while True:
+            time.sleep(WORKER_CHECK_INTERVAL)
 
-            for service in services:
-                ret = service.poll()
-                if ret is not None:
-                    if service.stdout is not None:
-                        warnings.warn(RuntimeWarning(service.stdout.read().decode()))
-                    if service.stderr is not None:
-                        warnings.warn(RuntimeWarning(service.stderr.read().decode()))
-                    raise RuntimeError(
-                        "TestService Worker has exited with code {}".format(ret)
+            for i, worker in enumerate(workers):
+                if worker.poll() is not None:
+                    logger.error(
+                        "Test worker exited with code %s and is restarted",
+                        worker.returncode,
                     )
+                    workers[i] = TestService._start_worker()
+
+    @staticmethod
+    def _start_worker() -> subprocess.Popen:
+        return subprocess.Popen(
+            ["/venv/bin/python3", "manage.py", "starttestserviceworker"],
+            preexec_fn=TestService._set_low_priority,  # noqa: PLW1509
+        )
 
     @staticmethod
     def stop() -> None:
-        for proc in psutil.process_iter():
-            # check whether the process name matches
-            if (
-                " ".join(proc.cmdline())
-                == "/venv/bin/python3 manage.py starttestserviceworker"
-            ):
-                proc.kill()
-                logger.info("Killed existing TestService worker.")
+        # The service comes first, because it restarts workers that exit.
+        for command in ("starttestservice", "starttestserviceworker"):
+            for proc in psutil.process_iter():
+                try:
+                    if proc.cmdline() == ["/venv/bin/python3", "manage.py", command]:
+                        proc.kill()
+                        logger.info("Killed existing process %s.", command)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    continue
 
     @staticmethod
     def ensure_pcap_availability(pcap: Pcap) -> None:
@@ -292,18 +332,18 @@ class TestService:
         )
 
         try:
-            urllib.request.urlretrieve(
+            urllib.request.urlretrieve(  # noqa: S310
                 "/".join([PCAP_HOST_URL, pcap.pcap.url]),  # noqa: FLY002
                 pcap.pcap.path,
             )
-        except Exception:
+        except Exception as e:
             raise RuntimeError(
-                "Failed to download PCAP for running tests: %s", pcap.title
-            )
+                f"Failed to download PCAP for running tests: {pcap.title}"
+            ) from e
 
     @staticmethod
     def start_loop() -> None:
-        sleeptime = random.uniform(0, MAX_SLEEPTIME / 10)
+        sleeptime = random.uniform(0, MAX_SLEEPTIME / 10)  # noqa: S311
         while True:
             origin = "UNKNOWN"
 
@@ -384,7 +424,7 @@ class TestService:
 
                 # If all users have had their most recent submission for each scenario tested, start clearing the backlog
                 if i >= len(untested_submissions):
-                    submission = random.choice(untested_submissions)
+                    submission = random.choice(untested_submissions)  # noqa: S311
                     origin = "BACKLOG"
                     break
 
@@ -444,176 +484,110 @@ class TestService:
         # Close old connections to prevent OperationalError
         close_old_connections()
 
-        temp_id = str(
-            hash(
-                "validate_rule"
-                + str(submission)
-                + str(test)
-                + str(datetime.datetime.now())
-            )
-        )
-
-        filename = temp_id + ".rules"
-        path = os.path.join("/tmp", filename)
-        conf_path = path.replace(".rules", ".yaml")
-
         if test.pcap.yaml is not None and test.pcap.yaml != "":
             test_suricata_yaml = _merger.merge(
-                copy.deepcopy(suricata_yaml), yaml.load(test.pcap.yaml, yaml.Loader)
+                copy.deepcopy(suricata_yaml), yaml.safe_load(test.pcap.yaml)
             )
         else:
             test_suricata_yaml = suricata_yaml
+        result_yaml = yaml.dump(test_suricata_yaml)
 
         formatted_rule = format_rule(submission.rule)
         if formatted_rule is None:
             formatted_rule = submission.rule
 
-        with open(path, "w") as fh:
-            fh.writelines(formatted_rule)
+        # Describes why the test cannot be graded, if that is the case.
+        error = None
 
-        with open(conf_path, "w") as fh:
-            fh.writelines(
-                [
-                    "%YAML 1.1\n",
-                    "---\n",
-                    "\n",
-                ]
-            )
+        # The temporary directory (and everything Suricata writes into it) is always removed.
+        with tempfile.TemporaryDirectory(prefix="suritrain-test-") as tmp_dir:
+            path = os.path.join(tmp_dir, "rule.rules")
+            conf_path = os.path.join(tmp_dir, "suricata.yaml")
+            log_path = os.path.join(tmp_dir, "out")
+            os.mkdir(log_path)
 
-            fh.write(yaml.dump(test_suricata_yaml))
+            with open(path, "w") as fh:
+                fh.write(formatted_rule)
 
-        log_path = path + ".out"
-        if os.path.exists(log_path):
-            shutil.rmtree(log_path)
-        os.mkdir(log_path)
+            with open(conf_path, "w") as fh:
+                fh.write("%YAML 1.1\n---\n\n" + result_yaml)
 
-        try:
-            result = subprocess.run(
-                [
-                    "suricata",
-                    "-v",
-                    "-S",
-                    path,
-                    "-c",
-                    conf_path,
-                    "-l",
-                    log_path,
-                    "-r",
-                    test.pcap.pcap.path,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=SURICATA_TIMEOUT,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
+            try:
+                # The rule is only passed as a file, and no shell is involved.
+                process = subprocess.run(  # noqa: S603
+                    [
+                        SURICATA_PATH,
+                        "-v",
+                        "-S",
+                        path,
+                        "-c",
+                        conf_path,
+                        "-l",
+                        log_path,
+                        "-r",
+                        test.pcap.pcap.path,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=SURICATA_TIMEOUT,
+                    check=False,
+                )
+                if process.returncode != 0:
+                    error = f"Suricata exited with code {process.returncode}."
+            except subprocess.TimeoutExpired:
+                error = f"Suricata did not finish within {SURICATA_TIMEOUT} seconds."
+
+            log = read_log(os.path.join(log_path, "suricata.log"))
+            eve = read_log(os.path.join(log_path, "eve.json"))
+            fast = read_log(os.path.join(log_path, "fast.log"))
+
+        if error is None and eve is None:
+            error = "Suricata did not write its alerts."
+
+        n_alerts = len(fast.splitlines()) if fast is not None else 0
+
+        if error is None and eve is not None:
+            status, score = grade(test.expected, count_eve_alerts(eve))
+        else:
+            status, score = Result.ERROR, 0
+            log = f"{error}\n{log or ''}"
             logger.warning(
-                "Failed to run Suricata due to timeout for submission by user %s with submission ID %s and test %s for scenario %s",  # noqa: E501
+                "Failed to grade submission by user %s with submission ID %s and test %s for scenario %s: %s",
                 submission.user.username,
                 submission.pk,
                 test.title,
                 submission.scenario.title,
+                log,
             )
 
-        with open(os.path.join(log_path, "suricata.log"), "r") as fh:
-            log = fh.read()
+        if n_alerts > MAX_ALERTS:
+            eve = fast = "Too many alerts to store"
 
-        if os.path.exists(os.path.join(log_path, "fast.log")):
-            with open(os.path.join(log_path, "fast.log"), "r") as fh:
-                n_alerts = len(fh.readlines())
-        else:
-            n_alerts = 0
-            warnings.warn(RuntimeWarning(log))
-
-        raised_alert = False
-        raised_alerts = False
-        if os.path.exists(os.path.join(log_path, "eve.json")):
-            with open(os.path.join(log_path, "eve.json"), "r") as fh:
-                for line in fh.readlines():
-                    d = json.loads(line)
-                    if d["event_type"] == "alert":
-                        if raised_alert:
-                            raised_alerts = True
-                            break
-                        raised_alert = True
-            if n_alerts > MAX_ALERTS:
-                eve = "Too many alerts to store"
-            else:
-                with open(os.path.join(log_path, "eve.json"), "r") as fh:
-                    eve = fh.read()
-        else:
-            eve = "Failed to read eve"
-            warnings.warn(RuntimeWarning(log))
-
-        if os.path.exists(os.path.join(log_path, "fast.log")):
-            if n_alerts > MAX_ALERTS:
-                fast = "Too many alerts to store"
-            else:
-                with open(os.path.join(log_path, "fast.log"), "r") as fh:
-                    fast = fh.read()
-        else:
-            fast = "Failed to read fast"
-            warnings.warn(RuntimeWarning(log))
-
-        os.remove(path)
-        os.remove(conf_path)
-        shutil.rmtree(log_path)
-
-        if test.expected:
-            if not raised_alert:
-                status = "Failure"
-                score = 0
-            elif raised_alerts:
-                status = "Warning"
-                score = 1
-            else:
-                status = "Success"
-                score = 2
-        elif raised_alert:
-            status = "Failure"
-            score = -1
-        else:
-            status = "Success"
-            score = 0
-
-        result_yaml = yaml.dump(test_suricata_yaml)
-
-        if not STORE_YAML:
-            result_yaml = ""
-
-        if not STORE_LOG:
-            log = ""
-
-        if not STORE_EVE:
-            eve = ""
-
-        if not STORE_FAST:
-            fast = ""
-
-        # Close old connections to prevent OperationalError
         # Saving result may still fail due to too many alerts or timeout?
-
-        result = None
         try:
+            # Close old connections to prevent OperationalError
             close_old_connections()
-            result = Result(
+            # A submission that is tested again keeps a single result for each test.
+            Result.objects.update_or_create(
                 submission=submission,
                 test=test,
-                status=status,
-                score=score,
-                yaml=result_yaml,
-                log=log,
-                eve=eve,
-                fast=fast,
-                n_alerts=n_alerts,
+                defaults={
+                    "status": status,
+                    "score": score,
+                    "generated_at": timezone.now(),
+                    "suricata_version": get_suricata_version(),
+                    "yaml": result_yaml if STORE_YAML else "",
+                    "log": (log or "") if STORE_LOG else "",
+                    "eve": (eve or "") if STORE_EVE else "",
+                    "fast": (fast or "") if STORE_FAST else "",
+                    "n_alerts": n_alerts,
+                },
             )
-            result.save()
         except Exception:
-            logger.error(
+            logger.exception(
                 "Failed to save result for submission by user %s with submission ID %s and test %s for scenario %s",
                 submission.user.username,
                 submission.pk,
                 test.title,
                 submission.scenario.title,
             )
-            logger.info(result)

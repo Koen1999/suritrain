@@ -30,6 +30,14 @@ docker compose exec django /venv/bin/python3 manage.py makemigrations main
 
 CI fails when a model change has no migration.
 
+## Updating frontend dependencies
+
+The Docker image installs the exact versions in `djangosite/package-lock.json`. To update them, for example to fix vulnerabilities, run the following command in `djangosite` and commit the new lock file. After restarting the `django` container, also commit the files that changed in `djangosite/static`.
+
+```bash
+npm update --package-lock-only && npm audit fix --package-lock-only
+```
+
 ## Linting
 
 To automatically fix some linting issues and check for remaining issues, run the following commands:
@@ -40,7 +48,7 @@ ruff check . --fix
 pyright
 ```
 
-Linter and type checker settings live in `pyproject.toml`. Pyright runs in `basic` mode, with the rules the codebase does not pass yet reported as warnings. Please do not add new warnings, and feel free to fix existing ones and promote their rule back to an error.
+Linter and type checker settings live in `pyproject.toml`.
 
 ### Markdownlint
 

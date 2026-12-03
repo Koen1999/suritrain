@@ -3,7 +3,7 @@ from datetime import date
 from django.apps import apps
 from django.contrib.sitemaps import Sitemap
 
-app_config = apps.get_app_config("main")
+from .apps import MainConfig
 
 
 class StaticViewSitemap(Sitemap):
@@ -20,4 +20,6 @@ class StaticViewSitemap(Sitemap):
         return self.mapping[obj]
 
     def lastmod(self, item) -> date:  # noqa: ANN001, ARG002
+        app_config = apps.get_app_config("main")
+        assert isinstance(app_config, MainConfig)  # noqa: S101
         return app_config.startup_date

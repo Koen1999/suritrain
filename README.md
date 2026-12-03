@@ -24,6 +24,7 @@ SuriTrain is a web platform for hands-on training in, and research on, writing [
 | Malicious | no alerts | Failure | 0 |
 | Benign | no alerts | Success | 0 |
 | Benign | any alert | Failure | -1 |
+| Any | unknown, because Suricata timed out or crashed | Error | 0 |
 
 A participant's score for a scenario is the score of their best submission. The leaderboard shows the total over all scenarios.
 
@@ -130,7 +131,6 @@ You can distribute PDF handouts in two ways:
 | Task | Command |
 | --- | --- |
 | Update the platform after pulling changes | `docker compose up -d --force-recreate --build --no-deps django nginx` followed by `docker compose exec django /venv/bin/python3 manage.py migrate` |
-| Rebuild and redeploy with the latest base images, and retest submissions with incomplete results (e.g. daily from cron) | `./deploy.sh` |
 | Retest all submissions (e.g. after changing tests) | `docker compose exec django /venv/bin/python3 manage.py retest` and restart the `django` service |
 | Retest submissions with incomplete results | `docker compose exec django /venv/bin/python3 manage.py verifytestresults` |
 | Back up the database | `docker compose exec django /venv/bin/python3 manage.py dumpdata > djangosite/dumps/dumpdata.json`, plus a copy of `djangosite_data/media` |
@@ -149,7 +149,7 @@ docker compose exec django /venv/bin/python3 manage.py migrate main 0001 --fake
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests, and CI. Known issues and planned improvements are tracked in [TODO.md](TODO.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests, and CI. Known issues and planned improvements are tracked in the [GitHub issues](https://github.com/Koen1999/suritrain/issues).
 
 ## License
 

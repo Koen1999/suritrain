@@ -3,10 +3,12 @@ from typing import Any
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DefaultUserAdmin
 from django.contrib.auth.models import User
+from django.contrib.auth.validators import ASCIIUsernameValidator
 from django.db import router
-from django.db.models import Model
+from django.db.models import Field, Model
 from django.db.models.deletion import Collector
 from django.db.models.query import QuerySet
+from django.forms import Field as FormField
 from django.http import HttpRequest
 
 from .models import Pcap, Result, Scenario, Submission, Test
@@ -81,7 +83,13 @@ admin.site.unregister(User)
 
 @admin.register(User)
 class UserAdmin(DeletionSummaryMixin, DefaultUserAdmin):
-    pass
+    def formfield_for_dbfield(
+        self, db_field: Field, request: HttpRequest, **kwargs: Any
+    ) -> FormField | None:
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "username" and field is not None:
+            field.validators.append(ASCIIUsernameValidator())
+        return field
 
 
 @admin.register(Pcap)
@@ -135,6 +143,7 @@ class ResultAdmin(DeletionSummaryMixin, admin.ModelAdmin):
         "score",
         "submission__submitted_at",
         "n_alerts",
+        "suricata_version",
     )
     list_filter = [
         "test__scenario",
@@ -143,6 +152,7 @@ class ResultAdmin(DeletionSummaryMixin, admin.ModelAdmin):
         "status",
         "test__expected",
         "test__hidden",
+        "suricata_version",
     ]
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[Result]:

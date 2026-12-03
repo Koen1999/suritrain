@@ -2,6 +2,7 @@ from functools import partial
 from typing import Any, Optional
 
 from django.contrib.auth.models import User
+from django.core.validators import RegexValidator
 from django.db import transaction
 from django.db.models import (
     CASCADE,
@@ -10,13 +11,15 @@ from django.db.models import (
     DateTimeField,
     FileField,
     ForeignKey,
+    Index,
     IntegerField,
     Model,
     Sum,
     TextField,
+    UniqueConstraint,
     URLField,
 )
-from django.db.models.manager import BaseManager
+from django.db.models.query import QuerySet
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
@@ -52,7 +55,14 @@ def delete_pcap_file(instance: Pcap, **kwargs: Any) -> None:
 
 
 class Scenario(Model):
-    title = CharField(max_length=128)
+    title = CharField(
+        max_length=128,
+        validators=[
+            RegexValidator(
+                r"^[ -~]+\Z", "Scenario titles may only contain ASCII characters."
+            )
+        ],
+    )
     pcap = ForeignKey(Pcap, on_delete=CASCADE)
     details_pdf = FileField(upload_to="scenario_details", blank=True)
     description = TextField(max_length=8192)
@@ -66,15 +76,15 @@ class Scenario(Model):
         return str(self.title)
 
     @property
-    def tests(self) -> BaseManager["Test"]:
+    def tests(self) -> QuerySet["Test"]:
         return Test.objects.filter(scenario=self).all()
 
     @property
-    def submissions(self) -> BaseManager["Submission"]:
+    def submissions(self) -> QuerySet["Submission"]:
         return Submission.objects.filter(scenario=self).all()
 
     @property
-    def results(self) -> BaseManager["Result"]:
+    def results(self) -> QuerySet["Result"]:
         return Result.objects.filter(
             test__scenario=self, submission__scenario=self
         ).all()
@@ -95,7 +105,7 @@ class Test(Model):
         return str(self.title)
 
     @property
-    def results(self) -> BaseManager["Result"]:
+    def results(self) -> QuerySet["Result"]:
         return Result.objects.filter(test=self).all()
 
 
@@ -112,12 +122,19 @@ class Submission(Model):
     class Meta:
         verbose_name_plural = "submissions"
         ordering = ["-submitted_at"]
+        indexes = [
+            Index(
+                fields=["user", "scenario", "submitted_at"],
+                name="submission_user_scenario",
+            ),
+            Index(fields=["tested", "valid", "check_only"], name="submission_tested"),
+        ]
 
     def __str__(self) -> str:
         return str((self.scenario, self.user, self.submitted_at))
 
     @property
-    def results(self) -> BaseManager["Result"]:
+    def results(self) -> QuerySet["Result"]:
         return Result.objects.filter(submission=self).all()
 
     @property
@@ -139,6 +156,13 @@ class Submission(Model):
 
 
 class Result(Model):
+    SUCCESS = "Success"
+    # Raised more than one alert, whereas only one is expected.
+    WARNING = "Warning"
+    FAILURE = "Failure"
+    # Suricata timed out or crashed, so the rule could not be graded.
+    ERROR = "Error"
+
     submission = ForeignKey(Submission, on_delete=CASCADE)
     test = ForeignKey(Test, on_delete=CASCADE)
     status = CharField()
@@ -149,7 +173,17 @@ class Result(Model):
     eve = TextField()
     fast = TextField()
     n_alerts = IntegerField()
+    # Different versions may grade the same rule differently. Empty for results from before this was recorded.
+    suricata_version = CharField(max_length=64, blank=True, default="")
 
     class Meta:
         verbose_name_plural = "results"
         ordering = ["-generated_at"]
+        constraints = [
+            UniqueConstraint(
+                fields=["submission", "test"], name="unique_result_submission_test"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Result {self.pk} ({self.status})"

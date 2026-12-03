@@ -1,5 +1,4 @@
 django~=5.1
-django-debug-toolbar~=4.0
 psycopg[binary,pool]~=3.0
 uwsgi~=2.0
 tzdata

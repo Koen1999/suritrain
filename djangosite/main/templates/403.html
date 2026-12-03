@@ -1,0 +1,9 @@
+{% extends "main/error.html" %}
+{# Django renders this page for PermissionDenied. #}
+
+{% block title %}SuriTrain - No access{% endblock %}
+{% block title2 %}SuriTrain - No access{% endblock %}
+
+{% block code %}403{% endblock %}
+{% block heading %}No access{% endblock %}
+{% block message %}{{ exception|default:"You do not have access to this page." }}{% endblock %}

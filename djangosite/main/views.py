@@ -4,6 +4,8 @@ import io
 import json
 import logging
 import re
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 import matplotlib.category
 import matplotlib.lines
@@ -13,9 +15,11 @@ from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import Group, User
+from django.core.exceptions import PermissionDenied
 from django.forms import model_to_dict
 from django.http import (
     FileResponse,
+    Http404,
     HttpRequest,
     HttpResponse,
     HttpResponseBadRequest,
@@ -27,6 +31,7 @@ from django.http import (
 )
 from django.template import loader
 from django.urls import reverse
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
 from .forms import RegisterForm
@@ -34,13 +39,13 @@ from .management.commands.dashboard import get_dashboard_dataframes
 from .models import Result, Scenario, Submission, Test
 from .utils import (
     DESIGN_PRINCIPLES,
+    UserScores,
     analyze_rule,
-    delete_cache,
     format_rule_html,
     get_previous_and_next_user_scenarios,
+    get_scores,
     get_user_handout,
     get_user_ordered_scenarios,
-    get_user_scores,
     is_scenario_unlocked,
     validate_rule,
 )
@@ -53,12 +58,98 @@ MAX_RULE_LENGTH = 4096
 logger = logging.getLogger(__name__)
 
 
-def figure_to_base64_png(fig: Figure) -> str:
+# Colors of the test results in charts, in the order in which they are stacked.
+RESULT_COLORS = {
+    Result.FAILURE: "#fc8d59",
+    Result.WARNING: "#ffffbf",
+    Result.SUCCESS: "#91bfdb",
+    Result.ERROR: "#bdbdbd",
+}
+
+
+class AuthenticatedHttpRequest(HttpRequest):
+    """The request of a view with `login_required`."""
+
+    user: User  # type: ignore[assignment]
+
+
+def figure_to_base64_svg(fig: Figure) -> str:
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", dpi=600)
-    encoded = base64.b64encode(buf.getvalue()).decode("utf-8").replace("\n", "")
-    buf.close()
-    return encoded
+    fig.savefig(buf, format="svg", bbox_inches="tight")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def plot_stacked_counts(
+    ax: Axes,
+    df: pandas.DataFrame,
+    category: str,
+    value: str,
+    colors: Mapping[Any, str],
+    sort_by: Sequence[Any],
+) -> None:
+    """Plot how often each value occurs for each category, as one stacked bar per category."""
+    if df.empty:
+        ax.text(0.5, 0.5, "No data yet", ha="center", transform=ax.transAxes)
+        return
+
+    # Values that never occur still need a column.
+    counts = pandas.crosstab(df[category], df[value]).reindex(
+        columns=pandas.Index(list(colors), name=value), fill_value=0
+    )
+    counts = counts.sort_values(list(sort_by), ascending=False)
+    counts.plot.bar(color=dict(colors), ax=ax, stacked=True)
+
+
+def get_false_positives(results: pandas.DataFrame, rules: pandas.Series) -> list[dict]:
+    """Return the alerts in the Eve output of test results, grouped by flow and payload.
+
+    The groups with the most alerts come first.
+    """
+    groups: dict[tuple[tuple, str], list[str]] = {}
+    for rule_id, eve in zip(results["Rule ID"], results["Eve"], strict=True):
+        for line in eve.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                # Not stored, e.g. because there were too many alerts.
+                continue
+            if event.get("event_type") != "alert":
+                continue
+
+            flow = event.get("flow", {})
+            flow_tuple = (
+                flow.get("start"),
+                event.get("proto"),
+                flow.get("src_ip"),
+                flow.get("src_port"),
+                flow.get("dest_ip"),
+                flow.get("dest_port"),
+            )
+            group = groups.setdefault((flow_tuple, decode_payload(event)), [])
+            group.append(rules[rule_id])
+
+    return [
+        {
+            "flow_tuple": flow_tuple,
+            "decoded_payload": decoded_payload,
+            # Without duplicates, in order of appearance.
+            "rules": list(dict.fromkeys(group)),
+            "count": len(group),
+        }
+        for (flow_tuple, decoded_payload), group in sorted(
+            groups.items(), key=lambda item: len(item[1]), reverse=True
+        )
+    ]
+
+
+def decode_payload(event: dict[str, Any]) -> str:
+    payload = event.get("payload")
+    if payload is None:
+        return "No payload"
+    try:
+        return base64.b64decode(payload).decode("utf-8")
+    except ValueError:
+        return f"Raw payload: {payload}"
 
 
 def index(request: HttpRequest) -> HttpResponse:
@@ -70,7 +161,7 @@ def index(request: HttpRequest) -> HttpResponse:
 
 def register(request: HttpRequest) -> HttpResponse:
     if not getattr(settings, "REGISTRATION_ALLOWED", False):
-        return HttpResponseForbidden("Registration is not allowed")
+        raise PermissionDenied("Registration is closed.")
 
     if request.user.is_authenticated:
         return HttpResponseRedirect("/")
@@ -105,16 +196,16 @@ def register(request: HttpRequest) -> HttpResponse:
 
 
 @login_required(login_url="/login")
-def leaderboard(request: HttpRequest) -> HttpResponse:
+def leaderboard(request: AuthenticatedHttpRequest) -> HttpResponse:
     template = loader.get_template("main/leaderboard.html")
 
     show_hidden = False
-    if isinstance(request.user, User) and request.user.is_staff:
+    if request.user.is_staff:
         show_hidden = True
     if request.user.groups.filter(name="Leaderboard - Hidden").exists():
         show_hidden = True
 
-    if isinstance(request.user, User) and request.user.is_staff:
+    if request.user.is_staff:
         users = User.objects.all()
     else:
         users = (
@@ -132,10 +223,11 @@ def leaderboard(request: HttpRequest) -> HttpResponse:
             .all()
         )
 
+    scores = get_scores()
     processed_users = []
     for user in users:
-        score, obtained_at, staff_score, staff_obtained_at = get_user_scores(
-            user, force_datetime=True
+        score, obtained_at, staff_score, staff_obtained_at = scores.get(
+            user.pk, UserScores()
         )
 
         user_dict = {"name": user.username, "score": score, "obtained_at": obtained_at}
@@ -165,7 +257,7 @@ def leaderboard(request: HttpRequest) -> HttpResponse:
 
 
 @login_required(login_url="/login")
-def scenarios(request: HttpRequest) -> HttpResponse:
+def scenarios(request: AuthenticatedHttpRequest) -> HttpResponse:
     template = loader.get_template("main/scenarios.html")
     context = {
         "scenarios": [
@@ -179,24 +271,26 @@ def scenarios(request: HttpRequest) -> HttpResponse:
 
 
 @login_required(login_url="/login")
-def scenario_first(request: HttpRequest) -> HttpResponse:
-    return HttpResponseRedirect(
-        reverse("main:scenario", args=[get_user_ordered_scenarios(request.user)[0].id])
-    )
+def scenario_first(request: AuthenticatedHttpRequest) -> HttpResponse:
+    scenarios = get_user_ordered_scenarios(request.user)
+    if not scenarios:
+        return HttpResponseRedirect(reverse("main:scenarios"))
+
+    return HttpResponseRedirect(reverse("main:scenario", args=[scenarios[0].pk]))
 
 
 @login_required(login_url="/login")
-def scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
+def scenario(request: AuthenticatedHttpRequest, scenario_id: int) -> HttpResponse:
     try:
         scenario = Scenario.objects.get(pk=scenario_id)
     except Scenario.DoesNotExist:
-        return HttpResponseNotFound("Scenario does not exist")
+        raise Http404("This scenario does not exist.") from None
 
     if not request.user.is_staff:
         if not is_scenario_unlocked(request.user, scenario):
-            return HttpResponseForbidden("Scenario is locked")
+            raise PermissionDenied("This scenario is still locked.")
 
-    if isinstance(request.user, User) and request.user.is_staff:
+    if request.user.is_staff:
         tests = Test.objects.filter(scenario=scenario).all()
     else:
         tests = Test.objects.filter(scenario=scenario, hidden=False).all()
@@ -234,18 +328,20 @@ def scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
 
 @login_required(login_url="/login")
-def scenario_test(request: HttpRequest, scenario_id: int, test_id: int) -> HttpResponse:
+def scenario_test(
+    request: AuthenticatedHttpRequest, scenario_id: int, test_id: int
+) -> HttpResponse:
     try:
         scenario = Scenario.objects.get(pk=scenario_id)
     except Scenario.DoesNotExist:
-        return HttpResponseNotFound("Scenario does not exist")
+        raise Http404("This scenario does not exist.") from None
 
     if not request.user.is_staff:
         if not is_scenario_unlocked(request.user, scenario):
-            return HttpResponseForbidden("Scenario is locked")
+            raise PermissionDenied("This scenario is still locked.")
 
     try:
-        if isinstance(request.user, User) and request.user.is_staff:
+        if request.user.is_staff:
             test = Test.objects.filter(scenario=scenario).get(pk=test_id)
         else:
             test = (
@@ -254,7 +350,7 @@ def scenario_test(request: HttpRequest, scenario_id: int, test_id: int) -> HttpR
                 .get(pk=test_id)
             )
     except Test.DoesNotExist:
-        return HttpResponseNotFound("Test does not exist")
+        raise Http404("This test does not exist.") from None
 
     submission = (
         Submission.objects.filter(
@@ -264,12 +360,12 @@ def scenario_test(request: HttpRequest, scenario_id: int, test_id: int) -> HttpR
         .first()
     )
     if submission is None:
-        return HttpResponseNotFound("Submission does not exist")
+        raise Http404("You have not submitted a rule for this scenario yet.")
 
     try:
         result = Result.objects.filter(test=test, submission=submission).get()
     except Result.DoesNotExist:
-        return HttpResponseNotFound("Result does not exist")
+        raise Http404("There is no result for this test yet.") from None
 
     template = loader.get_template("main/scenario_test.html")
     context = {
@@ -290,7 +386,7 @@ def scenario_test(request: HttpRequest, scenario_id: int, test_id: int) -> HttpR
 
 
 @login_required(login_url="/login")
-def submit(request: HttpRequest, scenario_id: int) -> HttpResponse:
+def submit(request: AuthenticatedHttpRequest, scenario_id: int) -> HttpResponse:
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
 
@@ -351,9 +447,6 @@ def submit(request: HttpRequest, scenario_id: int) -> HttpResponse:
     submission.check()
     submission.save()
 
-    if not check_only:
-        delete_cache(User.objects.get(pk=user.pk), scenario)
-
     return JsonResponse(
         {
             "submission": model_to_dict(submission, exclude=["scenario", "user"]),
@@ -367,7 +460,7 @@ def submit(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
 
 @login_required(login_url="/login")
-def status(request: HttpRequest, scenario_id: int) -> HttpResponse:
+def status(request: AuthenticatedHttpRequest, scenario_id: int) -> HttpResponse:
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET"])
 
@@ -382,7 +475,7 @@ def status(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
     user = request.user
 
-    if isinstance(request.user, User) and request.user.is_staff:
+    if request.user.is_staff:
         tests = scenario.tests.all()
     else:
         tests = scenario.tests.filter(hidden=False).all()
@@ -405,7 +498,7 @@ def status(request: HttpRequest, scenario_id: int) -> HttpResponse:
         )
     rule = submission.rule
 
-    if isinstance(request.user, User) and request.user.is_staff:
+    if request.user.is_staff:
         results = Result.objects.filter(submission=submission).all()
     else:
         results = Result.objects.filter(submission=submission, test__hidden=False).all()
@@ -451,18 +544,18 @@ def status(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
 
 @login_required(login_url="/login")
-def handout(request: HttpRequest) -> FileResponse | HttpResponseNotFound:
-    path = get_user_handout(User.objects.get(pk=request.user.pk))
+def handout(request: AuthenticatedHttpRequest) -> FileResponse:
+    path = get_user_handout(request.user)
     if path is None:
-        return HttpResponseNotFound("There is no handout available for you")
+        raise Http404("There is no handout available for you.")
 
     return FileResponse(path.open("rb"), as_attachment=True)
 
 
 @login_required(login_url="/login")
-def dashboard(request: HttpRequest) -> HttpResponse:
-    if not isinstance(request.user, User) or not request.user.is_staff:
-        return HttpResponseForbidden()
+def dashboard(request: AuthenticatedHttpRequest) -> HttpResponse:
+    if not request.user.is_staff:
+        raise PermissionDenied("The dashboard is only available to organizers.")
 
     result = get_dashboard_dataframes()
 
@@ -477,7 +570,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
     mapping = {}
     error_rule_mapping = {}
 
-    for i, row in rule_df[~rule_df["Valid"]].iterrows():
+    for _, row in rule_df[~rule_df["Valid"]].iterrows():
         for raw_line in row["Suricata Output"].splitlines():
             line = raw_line
 
@@ -608,7 +701,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         custom_lines, custom_labels, loc="upper right", bbox_to_anchor=(0.85, 0.85)
     )
 
-    image_boxplot_precision_recall_base64 = figure_to_base64_png(fig)
+    image_boxplot_precision_recall_base64 = figure_to_base64_svg(fig)
 
     template = loader.get_template("main/dashboard_classroom.html")
     context = {
@@ -621,14 +714,16 @@ def dashboard(request: HttpRequest) -> HttpResponse:
 
 
 @login_required(login_url="/login")
-def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
-    if not isinstance(request.user, User) or not request.user.is_staff:
-        return HttpResponseForbidden()
+def dashboard_scenario(
+    request: AuthenticatedHttpRequest, scenario_id: int
+) -> HttpResponse:
+    if not request.user.is_staff:
+        raise PermissionDenied("The dashboard is only available to organizers.")
 
     try:
         scenario_model = Scenario.objects.get(pk=scenario_id)
     except Scenario.DoesNotExist:
-        return HttpResponseNotFound("Scenario does not exist")
+        raise Http404("This scenario does not exist.") from None
 
     result = get_dashboard_dataframes()
 
@@ -638,46 +733,36 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
         return HttpResponse(template.render(context, request))
     participant_df, rule_df, result_df, change_df = result
 
-    best_submissions = rule_df[
-        (rule_df["Final Best Submission During CTF"])
-    ].index.to_list()
-    df = result_df[result_df["Rule ID"].isin(best_submissions)]
-
-    df["Result Numeric"] = df.apply(
-        lambda x: (
-            2 if x["Result"] == "Success" else 0 if x["Result"] == "Failure" else 1
-        ),
-        axis=1,
-    )
-
-    scenario = scenario_model.title
-
-    scenario_df = df[(df["Scenario"] == scenario)].sort_values(
-        ["Result Numeric", "Test Hidden", "Test Malicious", "Test"]
-    )
+    best_submissions = rule_df.index[rule_df["Final Best Submission During CTF"]]
+    scenario_df = result_df[
+        result_df["Rule ID"].isin(best_submissions)
+        & (result_df["Scenario"] == scenario_model.title)
+    ]
+    # Show the tests that most need attention first.
+    scenario_df = scenario_df.assign(
+        Priority=scenario_df["Result"].map(
+            {Result.FAILURE: 0, Result.ERROR: 0, Result.WARNING: 1, Result.SUCCESS: 2}
+        )
+    ).sort_values(["Priority", "Test Hidden", "Test Malicious", "Test"])
 
     fig = Figure(figsize=(16, 4))
     ax = fig.subplots()
 
-    plot_df = scenario_df.copy()
-    plot_df["Test"] = plot_df.apply(
-        lambda row: row["Test"]
-        + f"\n({'Hidden' if row['Test Hidden'] else 'Visible'} {'Malicious' if row['Test Malicious'] else 'Benign'})",
-        axis=1,
+    plot_df = scenario_df.assign(
+        Test=scenario_df["Test"]
+        + "\n("
+        + scenario_df["Test Hidden"].map({True: "Hidden", False: "Visible"})
+        + " "
+        + scenario_df["Test Malicious"].map({True: "Malicious", False: "Benign"})
+        + ")"
     )
-    plot_df = (
-        plot_df.groupby(["Test"])["Result"]
-        .value_counts()
-        .reset_index()
-        .pivot(index="Test", columns="Result", values="count")
-        .sort_values(["Success", "Warning", "Failure"], ascending=False)
-    )
-    plot_df = plot_df.loc[:, ["Failure", "Warning", "Success"]]
-
-    plot_df.plot.bar(
-        color={"Failure": "#fc8d59", "Warning": "#ffffbf", "Success": "#91bfdb"},
-        ax=ax,
-        stacked=True,
+    plot_stacked_counts(
+        ax,
+        plot_df,
+        "Test",
+        "Result",
+        RESULT_COLORS,
+        sort_by=[Result.SUCCESS, Result.WARNING, Result.FAILURE],
     )
 
     ax.set_xticks(ax.get_xticks())
@@ -685,195 +770,51 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
     ax.set_yticks(range(scenario_df["User ID"].nunique() + 1))
 
-    image_tests_success_failure_base64 = figure_to_base64_png(fig)
+    image_tests_success_failure_base64 = figure_to_base64_svg(fig)
 
-    code_desc = DESIGN_PRINCIPLES
-
-    scenario_rule_df = rule_df[
-        rule_df.index.astype(int).isin(scenario_df["Rule ID"].astype(int))
-    ].copy()
-
-    for code, desc in code_desc.items():
-        scenario_rule_df[desc] = scenario_rule_df["Design Principle Issues"].apply(
-            lambda x: code in x
-        )
+    scenario_rule_df = rule_df[rule_df.index.isin(scenario_df["Rule ID"])]
+    issues = scenario_rule_df["Design Principle Issues"]
+    inadhering = {
+        desc: issues.str.contains(code, regex=False)
+        for code, desc in DESIGN_PRINCIPLES.items()
+    }
 
     fig = Figure(figsize=(8, 4))
     ax = fig.subplots()
 
-    plot_df = scenario_rule_df.reset_index().melt(
-        id_vars=["Rule ID"],
-        value_vars=code_desc.values(),
-        var_name="Principle",
-        value_name="Issue",
+    plot_df = pandas.DataFrame(
+        [
+            (desc.replace(" ", "\n"), issue)
+            for desc, mask in inadhering.items()
+            for issue in mask
+        ],
+        columns=["Principle", "Issue"],
     )
-    plot_df = (
-        plot_df.groupby(["Principle"])["Issue"]
-        .value_counts()
-        .reset_index()
-        .pivot(index="Principle", columns="Issue", values="count")
-        .sort_values([False, True], ascending=False)
-    )
-    plot_df.index = plot_df.index.str.replace(" ", "\n")
-
-    plot_df.plot.bar(
-        color={True: "#fc8d59", False: "#91bfdb"},
-        ax=ax,
-        stacked=True,
+    plot_stacked_counts(
+        ax,
+        plot_df,
+        "Principle",
+        "Issue",
+        {False: "#91bfdb", True: "#fc8d59"},
+        sort_by=[False, True],
     )
 
     ax.set_xticks(ax.get_xticks())
     ax.set_xticklabels(ax.get_xticklabels(), rotation=0, ha="center")
 
-    image_design_principle_adherence_base64 = figure_to_base64_png(fig)
+    image_design_principle_adherence_base64 = figure_to_base64_svg(fig)
 
-    inadhering_rules = {}
-    for principle in code_desc.values():
-        inadhering_rules[principle] = (
-            scenario_rule_df.loc[scenario_rule_df[principle], "Rule"].unique().tolist()
+    inadhering_rules = {
+        desc: scenario_rule_df.loc[mask, "Rule"].unique().tolist()
+        for desc, mask in inadhering.items()
+    }
+
+    tests_fps = {
+        test: get_false_positives(
+            scenario_df[scenario_df["Test"] == test], rule_df["Rule"]
         )
-
-    best_submissions = rule_df[
-        (rule_df["Final Best Submission During CTF"])
-    ].index.to_list()
-    df = result_df[result_df["Rule ID"].isin(best_submissions)]
-
-    df["Result Numeric"] = df.apply(
-        lambda x: (
-            2 if x["Result"] == "Success" else 0 if x["Result"] == "Failure" else 1
-        ),
-        axis=1,
-    )
-
-    scenario = scenario_model.title
-
-    scenario_df = df[(df["Scenario"] == scenario)].sort_values(
-        ["Result Numeric", "Test Hidden", "Test Malicious", "Test"]
-    )
-
-    tests_fps = {}
-    for test in scenario_df["Test"].unique():
-        test_df = scenario_df[(scenario_df["Test"] == test)]
-
-        detections = []
-        for _, rule_row in test_df.iterrows():
-            rule_id = rule_row["Rule ID"]
-            rule = rule_df.loc[rule_id, "Rule"]
-            user_id = rule_row["User ID"]
-            scenario = rule_row["Scenario"]
-
-            for line in rule_row["Eve"].splitlines():
-                try:
-                    parsed_line = json.loads(line)
-                except:
-                    continue
-                timestamp = parsed_line["timestamp"]
-                src_ip = parsed_line["src_ip"]
-                src_port = parsed_line["src_port"]
-                dest_ip = parsed_line["dest_ip"]
-                dest_port = parsed_line["dest_port"]
-                proto = parsed_line["proto"]
-                flow_start = parsed_line["flow"]["start"]
-                flow_src_ip = parsed_line["flow"]["src_ip"]
-                flow_src_port = parsed_line["flow"]["src_port"]
-                flow_dest_ip = parsed_line["flow"]["dest_ip"]
-                flow_dest_port = parsed_line["flow"]["dest_port"]
-                try:
-                    payload = parsed_line["payload"]
-                except:
-                    decoded_payload = b"No payload"
-                try:
-                    decoded_payload = base64.b64decode(payload).decode("utf-8")
-                except:
-                    decoded_payload = "Raw payload: " + str(payload)
-                detections.append(
-                    (
-                        rule_id,
-                        rule,
-                        user_id,
-                        scenario,
-                        test,
-                        timestamp,
-                        src_ip,
-                        src_port,
-                        dest_ip,
-                        dest_port,
-                        proto,
-                        flow_start,
-                        flow_src_ip,
-                        flow_src_port,
-                        flow_dest_ip,
-                        flow_dest_port,
-                        payload,
-                        decoded_payload,
-                    )
-                )
-
-        detection_df = pandas.DataFrame(
-            detections,
-            columns=[
-                "Rule ID",
-                "Rule",
-                "User ID",
-                "Scenario",
-                "Test",
-                "Timestamp",
-                "Src IP",
-                "Src Port",
-                "Dest IP",
-                "Dest Port",
-                "Proto",
-                "Flow Start",
-                "Flow Src IP",
-                "Flow Src Port",
-                "Flow Dest IP",
-                "Flow Dest Port",
-                "Payload",
-                "Decoded Payload",
-            ],
-        )
-        detection_df["Flow Tuple"] = detection_df.apply(
-            lambda row: tuple(
-                row[
-                    [
-                        "Flow Start",
-                        "Proto",
-                        "Flow Src IP",
-                        "Flow Src Port",
-                        "Flow Dest IP",
-                        "Flow Dest Port",
-                    ]
-                ]
-            ),
-            axis=1,
-        )
-        detection_df["Timestamp"] = pandas.to_datetime(detection_df["Timestamp"])
-        detection_df["Flow Start"] = pandas.to_datetime(detection_df["Flow Start"])
-
-        counts = detection_df[["Flow Tuple", "Decoded Payload"]].value_counts()
-
-        test_fps = []
-
-        for index, count in counts.items():
-            flow_tuple, decoded_payload = index
-            rules = (
-                detection_df.loc[
-                    (detection_df["Flow Tuple"] == flow_tuple)
-                    & (detection_df["Decoded Payload"] == decoded_payload)
-                ]["Rule"]
-                .unique()
-                .tolist()
-            )
-            test_fps.append(
-                {
-                    "flow_tuple": flow_tuple,
-                    "decoded_payload": decoded_payload,
-                    "rules": rules,
-                    "count": count,
-                }
-            )
-
-        tests_fps[test] = test_fps
+        for test in scenario_df.loc[~scenario_df["Test Malicious"], "Test"].unique()
+    }
 
     df = participant_df[participant_df["Participated"]]
     x_col = "User ID"
@@ -923,7 +864,7 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
     custom_labels = y_cols + [f"{y_col} - Mean" for y_col in y_cols]
     ax.legend(custom_lines, custom_labels)
 
-    image_participant_performance_base64 = figure_to_base64_png(fig)
+    image_participant_performance_base64 = figure_to_base64_svg(fig)
 
     template = loader.get_template("main/dashboard_scenario.html")
     context = {
@@ -941,20 +882,20 @@ def dashboard_scenario(request: HttpRequest, scenario_id: int) -> HttpResponse:
 
 @login_required(login_url="/login")
 def dashboard_scenario_user(
-    request: HttpRequest, scenario_id: int, user_id: int
+    request: AuthenticatedHttpRequest, scenario_id: int, user_id: int
 ) -> HttpResponse:
-    if not isinstance(request.user, User) or not request.user.is_staff:
-        return HttpResponseForbidden()
+    if not request.user.is_staff:
+        raise PermissionDenied("The dashboard is only available to organizers.")
 
     try:
         scenario_model = Scenario.objects.get(pk=scenario_id)
     except Scenario.DoesNotExist:
-        return HttpResponseNotFound("Scenario does not exist")
+        raise Http404("This scenario does not exist.") from None
 
     try:
         user_model = User.objects.get(pk=user_id)
     except User.DoesNotExist:
-        return HttpResponseNotFound("User does not exist")
+        raise Http404("This user does not exist.") from None
 
     result = get_dashboard_dataframes()
 
@@ -969,8 +910,11 @@ def dashboard_scenario_user(
     )
     y_cols = ["Precision", "Recall"]
 
-    user_id = user_model.id
-    scenario = scenario_model.title
+    user_rules = rule_df[
+        rule_df["Valid"]
+        & (rule_df["Scenario"] == scenario_model.title)
+        & (rule_df["User ID"] == user_model.pk)
+    ]
 
     fig = Figure(figsize=(8, 6))
     axs = fig.subplots(
@@ -988,35 +932,19 @@ def dashboard_scenario_user(
 
     axs[0, 1].remove()
 
-    mask = rule_df["Valid"]
-
-    extra_mask = rule_df["Scenario"] == scenario
-    extra_extra_mask = rule_df["User ID"] == user_id
-
     # Plot performance on top
     for y_col in y_cols:
-        seaborn.lineplot(
-            x=rule_df.loc[mask & extra_mask & extra_extra_mask, x_col],
-            y=rule_df.loc[mask & extra_mask & extra_extra_mask, y_col],
-            label=y_col,
-            ax=axs[0, 0],
-        )
+        seaborn.lineplot(user_rules, x=x_col, y=y_col, label=y_col, ax=axs[0, 0])
 
     # Plot changes in the main window
-    plot_df = change_df[
-        change_df["Next Rule ID"].isin(
-            rule_df.loc[
-                mask & extra_mask & extra_extra_mask & (~rule_df["Multiple Rules"]),
-                x_col,
-            ].index
-        )
-    ]
-    plot_df[x_col] = plot_df["Next Rule ID"].apply(lambda x: rule_df.loc[x, x_col])
+    single_rules = user_rules[~user_rules["Multiple Rules"]]
+    plot_df = change_df[change_df["Next Rule ID"].isin(single_rules.index)]
+    plot_df = plot_df.assign(**{x_col: plot_df["Next Rule ID"].map(rule_df[x_col])})
 
     str_category_converter = matplotlib.category.StrCategoryConverter()
     change_freqs = plot_df["Field"].value_counts(normalize=True).sort_values()
     unit_data = matplotlib.category.UnitData(change_freqs.index)
-    for i, row in plot_df.iterrows():
+    for _, row in plot_df.iterrows():
         color = "black"
         marker = "."
         if row["Change Type"] == "Added":
@@ -1044,7 +972,7 @@ def dashboard_scenario_user(
 
     x0 = 0.0
     x1 = None
-    for i, row in rule_df.loc[mask & extra_mask & extra_extra_mask].iterrows():
+    for _, row in user_rules.iterrows():
         if row["Multiple Rules"]:
             if x1 is None:
                 x1 = row[x_col]
@@ -1081,14 +1009,14 @@ def dashboard_scenario_user(
     # Move legend
     axs[0, 0].legend(loc="upper left", bbox_to_anchor=(1, 1))
 
-    rules = rule_df.loc[mask & extra_mask & extra_extra_mask, "Rule"].values.tolist()
+    rules = user_rules["Rule"].tolist()
 
-    image_engineering_process_base64 = figure_to_base64_png(fig)
+    image_engineering_process_base64 = figure_to_base64_svg(fig)
 
     template = loader.get_template("main/dashboard_scenario_user.html")
     context = {
         "scenario": scenario_model,
-        "user": user_model,
+        "participant": user_model,
         "image_engineering_process_base64": image_engineering_process_base64,
         "rules": rules,
     }

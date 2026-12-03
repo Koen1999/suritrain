@@ -52,9 +52,8 @@ RUN /venv/bin/python3 -m pip install --prefer-binary --compile -r requirements.t
 # The scripts in package.json use NODE_MODULES to build the styles when the container starts.
 WORKDIR /npm
 ADD package.json package-lock.json /npm/
-RUN npm install --omit=dev \
-    && npm upgrade --omit=dev \
-    && npm audit fix --force \
+# Installs exactly the versions in package-lock.json, see "Updating frontend dependencies" in CONTRIBUTING.md.
+RUN npm ci --omit=dev \
     && npm cache clean --force
 ENV NODE_MODULES=/npm/node_modules
 WORKDIR /djangosite

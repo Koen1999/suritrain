@@ -1,8 +1,13 @@
-const statusCheckInterval = 1000;
+// Test results only change while tests are running. Otherwise, only check whether e.g. the next scenario was unlocked.
+const pendingStatusCheckInterval = 1000;
+const idleStatusCheckInterval = 60000;
 
 var lastRule = $('#rule').val();
 var submitted = false;
 var checkingStatus = false;
+var recheckStatus = false;
+var pendingResults = false;
+var statusCheckTimeout = null;
 var lastStatusHash = null;
 var lastRequestId = 0;
 var lastFeedbackId = 0;
@@ -124,6 +129,9 @@ function submitScenario(e) {
       if ($('#submitted-rule-div').hasClass('invisible')) {
         $('#submitted-rule-div').removeClass('invisible');
       }
+
+      // Show the tests of this submission as running, and keep checking until they are done.
+      checkStatus();
     }
 
     // Do not overwrite the feedback on a more recent check or submission. Rejected ones have no feedback.
@@ -183,12 +191,17 @@ function submitScenario(e) {
     submitted = previousSubmitted;
     manageButton();
   });
+}
 
-  checkStatus()
+function scheduleStatusCheck() {
+  clearTimeout(statusCheckTimeout);
+  statusCheckTimeout = setTimeout(checkStatus, pendingResults ? pendingStatusCheckInterval : idleStatusCheckInterval);
 }
 
 function checkStatus() {
   if (checkingStatus == true) {
+    // The running check may have started before the latest submission was saved.
+    recheckStatus = true;
     return
   }
   checkingStatus = true;
@@ -197,7 +210,6 @@ function checkStatus() {
     .done(function (data, status) {
       statusHash = JSON.stringify(data);
       if ((lastStatusHash != null) & (statusHash == lastStatusHash)) {
-        checkingStatus = false;
         return
       }
 
@@ -208,7 +220,7 @@ function checkStatus() {
         lastSubmissionNull = false;
       }
 
-      var pendingResults = false;
+      pendingResults = false;
 
       data.tests.forEach(test => {
         result = null;
@@ -234,17 +246,20 @@ function checkStatus() {
           } else {
             testResultMsg = "This test was failed since the rule raised alerts whereas zero alerts are expected.";
           }
-          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-danger p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-x-lg" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-danger p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-x-lg" role="status"></i><a class="link-underline-opacity-0" href="' + window.location.pathname + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
         } else if (result.status == "Warning") {
           testResultMsg = "This test was passed with a warning since the rule raised more than one alert, whereas only one alert is expected.";
-          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-warning p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-x" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-warning p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-x" role="status"></i><a class="link-underline-opacity-0" href="' + window.location.pathname + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
         } else if (result.status == "Success") {
           if (test.expected) {
             testResultMsg = "This test was passed successfully since the rule raised exactly one alert as expected.";
           } else {
             testResultMsg = "This test was passed successfully since the rule raised zero alerts as expected.";
           }
-          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-success p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-check" role="status"></i><a class="link-underline-opacity-0" href="' + window.location + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-success p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-check" role="status"></i><a class="link-underline-opacity-0" href="' + window.location.pathname + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
+        } else if (result.status == "Error") {
+          testResultMsg = "This test could not be graded, because Suricata timed out or crashed while running your rule. It yields no points.";
+          $('#status').append('<span class="d-inline-flex p-2"><div class="text-bg-secondary p-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' + testResultMsg + '"><i class="bi bi-exclamation-triangle" role="status"></i><a class="link-underline-opacity-0" href="' + window.location.pathname + '/test/' + test.id + '"><em class="text-white">' + escapeHtml(test.title) + '</em></a></div></span>')
         }
       });
 
@@ -262,7 +277,7 @@ function checkStatus() {
       }
       if (data.next_scenario_unlocked == true && data.next_scenario) {
         if (nextScenarioAvailable == false) {
-          bootstrap.Toast.getOrCreateInstance(toastLiveCheck).show();
+          bootstrap.Toast.getOrCreateInstance(toastLiveNextScenario).show();
         }
         nextScenarioAvailable = true;
         $('#scenario-navigation').append('<div class="col-12 col-sm-6"><div class="row justify-content-center"><a href="/scenario/' + data.next_scenario.id + '" class="m-2 btn btn-primary text-white d-inline-flex w-auto" role="button">Next scenario<i class="mx-2 bi bi-arrow-bar-right"></i></a></div></div>')
@@ -274,11 +289,15 @@ function checkStatus() {
         bootstrap.Toast.getOrCreateInstance(toastLiveTestsUpdated).show();
       }
       lastStatusHash = statusHash;
-
-      checkingStatus = false;
     })
-    .fail(function(jqXHR, textStatus, errorThrown) {
+    .always(function () {
       checkingStatus = false;
+      if (recheckStatus) {
+        recheckStatus = false;
+        checkStatus();
+      } else {
+        scheduleStatusCheck();
+      }
     });
 }
 
@@ -287,4 +306,4 @@ if ($('#rule').val() == $('#submitted-rule').val()) {
 }
 manageButton();
 
-var intervalId = setInterval(checkStatus, statusCheckInterval);
+checkStatus();

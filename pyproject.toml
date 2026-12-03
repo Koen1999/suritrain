@@ -15,9 +15,8 @@ target-version = "py310"
 extend-exclude = ["djangosite/static", "djangosite/node_modules"]
 
 [tool.ruff.lint]
-# Ruff's classic default rule set (pyflakes and pycodestyle errors).
-# Tighten this over time, e.g. by adding "B" (bugbear), "DJ" (Django), and "S" (bandit).
-select = ["E4", "E7", "E9", "F"]
+# Ruff's classic default rule set (pyflakes and pycodestyle errors), bugbear, Django, and bandit.
+select = ["E4", "E7", "E9", "F", "B", "DJ", "S"]
 
 [tool.pyright]
 pythonVersion = "3.14"
@@ -29,20 +28,7 @@ exclude = [
   "djangosite/main/migrations",
 ]
 typeCheckingMode = "basic"
-# The rules below currently report errors in the codebase (mostly in the pandas-heavy dashboard
-# code), so they are reported as warnings for now. All other "basic" rules are enforced. To tighten type checking, fix a rule's warnings and remove it from this list.
-reportAttributeAccessIssue = "warning"
-reportCallIssue = "warning"
-reportOperatorIssue = "warning"
-reportArgumentType = "warning"
-reportOptionalMemberAccess = "warning"
-reportIndexIssue = "warning"
-reportOptionalSubscript = "warning"
-reportAssignmentType = "warning"
-reportReturnType = "warning"
-reportGeneralTypeIssues = "warning"
-reportOptionalOperand = "warning"
 
 [tool.ruff.lint.per-file-ignores]
-# TODO: Replace the bare `except:` clauses in this file with specific exceptions, then drop this ignore.
-"djangosite/main/views.py" = ["E722"]
+# Tests use fixed passwords.
+"djangosite/main/tests.py" = ["S106"]

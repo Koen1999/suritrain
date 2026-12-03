@@ -61,12 +61,6 @@ ALLOWED_HOSTS = [
 ]
 CSRF_TRUSTED_ORIGINS = [f"https://{SURITRAIN_DOMAIN}", f"https://*.{SURITRAIN_DOMAIN}"]
 
-INTERNAL_IPS = ["localhost"]
-INTERNAL_IPS += ["172.30.1.%d" % i for i in range(256)]
-INTERNAL_IPS += ["172.30.2.%d" % i for i in range(256)]
-INTERNAL_IPS += ["172.30.3.%d" % i for i in range(256)]
-INTERNAL_IPS += ["192.168.178.%d" % i for i in range(256)]
-
 # Setup support for proxy headers
 USE_X_FORWARDED_HOST = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -82,13 +76,11 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "main",
-    "debug_toolbar",
     "django.contrib.sitemaps",
 ]
 
 MIDDLEWARE = [
     # "django.middleware.gzip.GZipMiddleware", # handled by nginx
-    "debug_toolbar.middleware.DebugToolbarMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -219,6 +211,7 @@ SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "strict-origin"
 CSRF_COOKIE_SECURE = True
+SESSION_COOKIE_SECURE = True
 
 
 # Logging
