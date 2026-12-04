@@ -1,0 +1,34 @@
+# Tool configuration for linters used locally (see CONTRIBUTING.md) and in CI (.github/workflows/ci.yml).
+# The platform itself is not a Python package; it is deployed with Docker Compose (see README.md).
+
+[tool.black]
+target-version = ["py313"]
+extend-exclude = '''
+(
+  ^/djangosite/static/
+  | ^/djangosite/node_modules/
+)
+'''
+
+[tool.ruff]
+target-version = "py313"
+extend-exclude = ["djangosite/static", "djangosite/node_modules"]
+
+[tool.ruff.lint]
+# Ruff's classic default rule set (pyflakes and pycodestyle errors), bugbear, Django, and bandit.
+select = ["E4", "E7", "E9", "F", "B", "DJ", "S"]
+
+[tool.pyright]
+pythonVersion = "3.14"
+include = ["djangosite"]
+exclude = [
+  "**/__pycache__",
+  "djangosite/static",
+  "djangosite/node_modules",
+  "djangosite/main/migrations",
+]
+typeCheckingMode = "basic"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use fixed passwords.
+"djangosite/main/tests.py" = ["S106"]

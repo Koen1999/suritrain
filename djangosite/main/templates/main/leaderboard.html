@@ -2,17 +2,17 @@
 {% load static %}
 
 {% block title %}
-ANONYMIZED - CTF Website - Leaderboard
+SuriTrain - Leaderboard
 {% endblock %}
 {% block title2 %}
-ANONYMIZED - CTF Website - Leaderboard
+SuriTrain - Leaderboard
 {% endblock %}
 
 {% block description %}
 {% endblock %}
 
 {% block keywords %}
-Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, ANONYMIZED
+Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, SuriTrain
 {% endblock %}
 
 {% block opengraph %}
@@ -44,10 +44,10 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
                 <th scope="row">{{ forloop.counter }}</th>
                 <td>{{ user.name }}</td>
                 <td>{{ user.score }}</td>
-                <td>{{ user.obtained_at }}</td>
+                <td>{% if user.score > 0 %}{{ user.obtained_at }}{% else %}-{% endif %}</td>
                 {% if show_hidden %}
                     <td>{{ user.staff_score }}</td>
-                    <td>{{ user.staff_obtained_at }}</td>
+                    <td>{% if user.staff_score > 0 %}{{ user.staff_obtained_at }}{% else %}-{% endif %}</td>
                 {% endif %}
             </tr>
             {% endfor %}

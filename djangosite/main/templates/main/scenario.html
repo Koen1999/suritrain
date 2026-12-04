@@ -2,17 +2,17 @@
 {% load static %}
 
 {% block title %}
-ANONYMIZED - CTF Website - Scenario
+SuriTrain - Scenario
 {% endblock %}
 {% block title2 %}
-ANONYMIZED - CTF Website - Scenario
+SuriTrain - Scenario
 {% endblock %}
 
 {% block description %}
 {% endblock %}
 
 {% block keywords %}
-Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, ANONYMIZED
+Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, SuriTrain
 {% endblock %}
 
 {% block opengraph %}
@@ -40,7 +40,7 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
         <div class="row row-cols-auto d-flex align-items-stretch">
           <div class="col-12 col-sm-6">
               <label class="lead p-2" for="rule">Input Rule</label>
-              <textarea class="form-control" style="min-height:200px" autofocus onkeyup="return manageButton(event)" onchange="return manageButton(event)" spellcheck="false" data-gramm="false" wrap="soft" id="rule" data-bs-toggle="tooltip" data-bs-placement="top" title="Write your rule together with supporting rules here." placeholder="alert ...">{% if last_checked_rule %}{{ last_checked_rule }}{% endif %}</textarea>
+              <textarea class="form-control" style="min-height:200px" autofocus oninput="manageButton()" spellcheck="false" data-gramm="false" wrap="soft" id="rule" data-bs-toggle="tooltip" data-bs-placement="top" title="Write your rule together with supporting rules here." placeholder="alert ...">{% if last_checked_rule %}{{ last_checked_rule }}{% endif %}</textarea>
           </div>
           <div id="formatted-rule-div" class="col-12 col-sm-6 {% if last_submitted_rule == None %}invisible{% endif %}">
             <label class="lead p-2" for="formatted-rule">Formatted Checked Rule</label>
@@ -163,6 +163,15 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
       <div class="toast-body">
         Rule has been checked, formatted, and saved. Test results will appear automatically once tests have been run.
       </div>
+    </div>
+    <div id="liveToastRejected" class="toast" role="alert" aria-live="assertive" aria-atomic="true">
+      <div class="toast-header text-bg-danger">
+        <i class="bi bi-x-octagon-fill me-1"></i>
+        <strong class="me-auto" id="rejected-title">Rule was not submitted</strong>
+        <small>now</small>
+        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+      </div>
+      <div class="toast-body" id="rejected-message"></div>
     </div>
     <div id="liveToastNextScenario" class="toast" role="alert" aria-live="assertive" aria-atomic="true">
       <div class="toast-header text-bg-primary" style="--bs-bg-opacity: .5;">

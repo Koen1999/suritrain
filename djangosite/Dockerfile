@@ -1,4 +1,4 @@
-FROM ubuntu:22.04
+FROM ubuntu:26.04
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         apt-utils \
@@ -10,20 +10,15 @@ RUN apt-get update \
         gnupg \
         libssl-dev \
         libffi-dev \
-        libpcre3-dev \
+        libpcre2-dev \
         nano \
+        nodejs \
+        npm \
         python3 \
         python3-dev \
         python3-pip \
         python3-venv \
         software-properties-common \
-    && apt-get upgrade -y \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
-        nodejs \
     && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
@@ -43,22 +38,25 @@ RUN mkdir /venv
 RUN python3 -m venv /venv
 RUN /venv/bin/python3 -m pip install --upgrade --prefer-binary --compile pip \
     && /venv/bin/python3 -m pip install --upgrade --prefer-binary --compile \
-    buildtools \
     setuptools \
     wheel \
     && /venv/bin/python3 -m pip cache purge
-ENV PYTHONUNBUFFERED 1
+ENV PYTHONUNBUFFERED=1
 
 ADD requirements.txt /djangosite/
 RUN /venv/bin/python3 -m pip install --prefer-binary --compile -r requirements.txt \
     && /venv/bin/python3 -m pip cache purge
 
 
-ADD package.json package-lock.json /djangosite/
-RUN npm install --omit=dev \
-    && npm upgrade --omit=dev \
-    && npm audit fix --force \
+# Installed outside /djangosite, because Docker Compose mounts the source code over that directory.
+# The scripts in package.json use NODE_MODULES to build the styles when the container starts.
+WORKDIR /npm
+ADD package.json package-lock.json /npm/
+# Installs exactly the versions in package-lock.json, see "Updating frontend dependencies" in CONTRIBUTING.md.
+RUN npm ci --omit=dev \
     && npm cache clean --force
+ENV NODE_MODULES=/npm/node_modules
+WORKDIR /djangosite
 
 RUN useradd -ms /bin/bash uwsgi
 RUN usermod -aG www-data uwsgi

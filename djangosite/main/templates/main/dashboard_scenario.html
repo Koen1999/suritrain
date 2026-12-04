@@ -2,17 +2,17 @@
 {% load static %}
 
 {% block title %}
-ANONYMIZED - CTF Website - Dashboard Scenario
+SuriTrain - Dashboard Scenario
 {% endblock %}
 {% block title2 %}
-ANONYMIZED - CTF Website - Dashboard Scenario
+SuriTrain - Dashboard Scenario
 {% endblock %}
 
 {% block description %}
 {% endblock %}
 
 {% block keywords %}
-Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, ANONYMIZED
+Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, SuriTrain
 {% endblock %}
 
 {% block opengraph %}
@@ -34,7 +34,7 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
     <div class="col-sm-12">
       <figure class="figure">
         <img
-          src="data:image/png;base64,{{image_tests_success_failure_base64}}"
+          src="data:image/svg+xml;base64,{{image_tests_success_failure_base64}}"
           class="figure-img img-fluid"
         />
         <figcaption class="figure-caption">
@@ -46,7 +46,7 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
     <div class="col-sm-6">
       <figure class="figure">
         <img
-          src="data:image/png;base64,{{image_design_principle_adherence_base64}}"
+          src="data:image/svg+xml;base64,{{image_design_principle_adherence_base64}}"
           class="figure-img img-fluid"
         />
         <figcaption class="figure-caption">
@@ -57,17 +57,17 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
     </div>
     <div class="col-sm-12">
       <h3 class="pt-3">Design principle violating rules</h3>
-      <div class="accordion py-3" id="accordion">
+      <div class="accordion py-3" id="accordion-principles">
         {% for principle, rules in inadhering_rules.items %}
         <div class="accordion-item card my-3">
-          <div class="accordion-header" id="heading-{{error|slugify}}">
+          <div class="accordion-header" id="heading-principle-{{forloop.counter}}">
             <button
               class="accordion-button card collapsed"
               type="button"
               data-bs-toggle="collapse"
-              data-bs-target="#collapse-{{error|slugify}}"
+              data-bs-target="#collapse-principle-{{forloop.counter}}"
               aria-expanded="false"
-              aria-controls="collapse-{{error|slugify}}"
+              aria-controls="collapse-principle-{{forloop.counter}}"
             >
               <span class="card-title fs-6 fw-bold text-center">
                 {{ principle }}
@@ -76,10 +76,10 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
           </div>
           <div>
             <div
-              id="collapse-{{error|slugify}}"
+              id="collapse-principle-{{forloop.counter}}"
               class="accordion-collapse card-body collapse"
-              aria-labelledby="heading-{{error|slugify}}"
-              data-bs-parent="#accordion"
+              aria-labelledby="heading-principle-{{forloop.counter}}"
+              data-bs-parent="#accordion-principles"
               style=""
             >
               <div class="accordion-body">
@@ -99,17 +99,17 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
 
     <div class="col-sm-12">
       <h3 class="pt-3">False positives</h3>
-      <div class="accordion py-3" id="accordion">
+      <div class="accordion py-3" id="accordion-tests">
         {% for test, fps in tests_fps.items %}
         <div class="accordion-item card my-3">
-          <div class="accordion-header" id="heading-{{test|slugify}}">
+          <div class="accordion-header" id="heading-test-{{forloop.counter}}">
             <button
               class="accordion-button card collapsed"
               type="button"
               data-bs-toggle="collapse"
-              data-bs-target="#collapse-{{test|slugify}}"
+              data-bs-target="#collapse-test-{{forloop.counter}}"
               aria-expanded="false"
-              aria-controls="collapse-{{test|slugify}}"
+              aria-controls="collapse-test-{{forloop.counter}}"
             >
               <span class="card-title fs-6 fw-bold text-center">
                 {{ test }}
@@ -118,10 +118,10 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
           </div>
           <div>
             <div
-              id="collapse-{{test|slugify}}"
+              id="collapse-test-{{forloop.counter}}"
               class="accordion-collapse card-body collapse"
-              aria-labelledby="heading-{{test|slugify}}"
-              data-bs-parent="#accordion"
+              aria-labelledby="heading-test-{{forloop.counter}}"
+              data-bs-parent="#accordion-tests"
               style=""
             >
               <div class="accordion-body">
@@ -150,11 +150,11 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
     <div class="col-sm-12">
       <figure class="figure">
         <img
-          src="data:image/png;base64,{{image_participant_performance_base64}}"
+          src="data:image/svg+xml;base64,{{image_participant_performance_base64}}"
           class="figure-img img-fluid"
         />
         <figcaption class="figure-caption">
-          An overview of the number of trainees that succeed/fail each test associated with the {{scenario.title}} scenario.
+          An overview of the best overall precision and recall of each trainee.
         </figcaption>
       </figure>
     </div>

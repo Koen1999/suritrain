@@ -1,172 +1,165 @@
-# How It's Made
+# SuriTrain
 
-## Network traces used for research
+[![CI](https://github.com/Koen1999/suritrain/actions/workflows/ci.yml/badge.svg)](https://github.com/Koen1999/suritrain/actions/workflows/ci.yml)
 
-Benign network traces that were used can be found here:
+SuriTrain is a web platform for hands-on training in, and research on, writing [Suricata](https://suricata.io/) network intrusion detection rules. Participants inspect network traffic (PCAPs) of attack scenarios, write rules to detect them, and receive immediate feedback. Instructors follow progress on a live classroom dashboard, and researchers can export detailed datasets of how rules are engineered.
 
-1. https://mcfp.felk.cvut.cz/publicDatasets/CTU-Normal-14/ (Visible)
-2. https://mcfp.felk.cvut.cz/publicDatasets/CTU-Normal-33/ (Invisible)
-3. https://mcfp.felk.cvut.cz/publicDatasets/CTU-Normal-7/ (Invisible)
-4. https://mcfp.felk.cvut.cz/publicDatasets/CTU-Normal-20/ (Invisible)
+## Features
 
-Malspam Download Scenario:
+- **Scenarios** with a description, a PCAP to analyze, and an optional PDF handout.
+- **Automatic testing** of every submitted rule against visible and hidden tests. Each test is a PCAP that is either malicious (the rule should alert) or benign (the rule should stay silent).
+- **Immediate feedback**: Suricata syntax validation, a formatted view of the rule, Suricata's output, and per-test results including the alerts raised.
+- **Rule quality feedback**: every checked or submitted rule is analyzed with [suricata-check](https://github.com/Koen1999/suricata-check). Issues, including those on design principles (codes `P000`-`P005`), are color coded by severity.
+- **Leaderboard** per participant pool. Scores on hidden tests can be revealed after a workshop.
+- **Experiment support**: self-registration with a code, experiment groups, randomized scenario order, and scenario unlocking.
+- **Classroom dashboard** for instructors with common syntax errors, test outcomes, design principle adherence, false positives, and per-participant rule engineering processes.
+- **Scalable test workers**: additional machines can run tests against the same database.
 
-1. https://www.malware-traffic-analysis.net/2021/04/12/index.html (Visible)
-2. https://www.malware-traffic-analysis.net/2021/07/02/index.html (Invisible)
-3. https://www.malware-traffic-analysis.net/2022/09/21/index.html (Invisible)
-4. https://www.malware-traffic-analysis.net/2023/12/11/index.html (Invisible)
+### Grading
 
-RAT Scenario:
+| Test | Rule raises | Result | Points |
+| --- | --- | --- | --- |
+| Malicious | exactly one alert | Success | 2 |
+| Malicious | more than one alert | Warning | 1 |
+| Malicious | no alerts | Failure | 0 |
+| Benign | no alerts | Success | 0 |
+| Benign | any alert | Failure | -1 |
+| Any | unknown, because Suricata timed out or crashed | Error | 0 |
 
-1. https://www.malware-traffic-analysis.net/2024/01/09/index.html (Invisible)
-2. https://www.malware-traffic-analysis.net/2024/03/14/index.html (Invisible)
+A participant's score for a scenario is the score of their best submission. The leaderboard shows the total over all scenarios.
 
-There is a third trace for the RAT scenario that is currently not in the public domain and too large (>1GB) to share as part of this repository. Therefore, we cannot make this available at this time.
-The PCAPs collected for the Baby and PHP Information Disclosure scenario contain identifying information and are therefore not available. Sadly, PCAPs are not an easy data format to anonymize, since identifying information can be contained in many locations. A typical anonymization method like randomizing IP addresses and removing packet payloads is not suitable, since the detection rules engineered during the workshop may rely on deep packet inspection.
-Despite this, we believe the included traces are sufficient to allow reviewers to assess the methodology by which the datasets used for our analysis are gathered.
-We note that the network traces used as part of our experiments are not part of our core contribution. We intend to make the remaining used PCAPs fully available after acceptance, when preserving anonymity is no longer a concern.
+## Publications
 
-## Using the SuriCap platform
+If you use SuriTrain or otherwise draw from this work, please cite the following paper:
 
-### Configuration
+**Koen T. W. Teuwen, Emmanuele Zambon, and Luca Allodi. 2026. How It's Made: Uncovering Detection Engineering Processes for Network Intrusion Detection Rules. In Proceedings of the 11th International Workshop on Traffic Measurements for Cybersecurity (WTMC ’26), November 2026, The Hague, Netherlands. ACM, New York, NY, USA, 47–61. <https://doi.org/10.1145/3846375.3849098>**
 
-Modify `docker-compose.yml` to configure the following:
+An earlier version of the platform was presented as [POSTER: SuriCap - A Measurement Platform to Study and Evaluate Intrusion Detection Rule Engineering](https://research.tue.nl/en/publications/poster-suricap-a-measurement-platform-to-study-and-evaluate-intru/).
 
-1. A password for the Postgres database in `services.postgres.environment.POSTGRES_PASSWORD` and `services.umami.environment.DATABASE_URL`
-2. The number of workers (test runners) you want to run on the main instance in `services.django.environment.N_WORKERS`
-3. PgAdmin credentials in `services.pgadmin.environment` if you want to use PgAdmin for database monitoring
-4. Additionally, you may want to change the ports Nginx is exposed on and subnet ranges to prevent overlap with pre-existing used IP addresses.
+## Architecture
 
-Modify `djangosite/djangosite/settings.py` to configure the following:
+SuriTrain runs as a set of Docker Compose services:
 
-1. A new secret `SECRET_KEY`
-2. The domain name you want to use in `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`
-3. The chosen password for the Postgres database in `DATABASES.default.PASSWORD`
-4. Configure an SMTP client using `EMAIL_BACKEND` and the settings directly underneath (e.g., you can use Gmail)
+| Service | Purpose |
+| --- | --- |
+| `django` | The web application (uWSGI), one or more test workers, and the dashboard data builder. |
+| `postgres` | The database. Port 5432 is published so remote test workers can connect. |
+| `nginx` | Reverse proxy serving the site, static files, media (PCAPs), and the provisioning archive. |
+| `certbot` | Obtains and renews Let's Encrypt certificates. |
+| `umami`, `pgadmin` | Optional privacy-friendly analytics and database administration. |
 
-Modify `init-letsencrypt.sh` to reflect the domain name(s) that you want to use for hosting the platform.
+Test workers pick up untested submissions from the database, run Suricata on the PCAP of every test of the scenario, and store the results. The dashboard command periodically rebuilds the dashboard data in the background.
 
-### Installation
+## Installation
 
-To do the initial deployment of the platform, ensure Docker is installed on your host and the current user is allowed to deploy containers and expose relevant ports.
-Then simply, run the following commands.
+Requirements: a Linux host with Docker and Docker Compose, and a domain name pointing to it.
 
-1. `docker compose up -d`
-2. `docker compose exec postgres su postgres psql -c 'createdb -O postgres umami;'`
-3. `sudo chmod -R 777 pgadmin_data`
-4. `docker compose exec django /venv/bin/python3 manage.py makemigrations main`
-5. `docker compose exec django /venv/bin/python3 manage.py migrate`
-6. `docker compose exec django /venv/bin/python3 manage.py createsuperuser --username=ANONYMIZED --email=ANONYMIZED`
-7. `./init-letsencrypt.sh`
+1. Clone the repository without the large files in Git LFS, which are not needed to run the platform:
 
-You can test whether the setup is successful by visiting the platform through the chosen domain name and logging in with the newly created superuser.
+   ```bash
+   GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/Koen1999/suritrain.git
+   cd suritrain
+   ```
 
-### Provisioning with sample scenarios
+2. Create the configuration file `.env`:
 
-To provision a newly created platform with the available PCAPs, you can either manually configure the scenarios through the admin page `https://ctf.anonymized.net/admin` or you can import the network traces described above using a database dump. To do the latter, execute the following two commands:
+   ```bash
+   cp .env.example .env
+   chmod 600 .env
+   ```
 
-1. `docker compose exec django /venv/bin/python3 manage.py loaddata dumps/provisioning/provisioning.json`
-2. `cp -r djangosite/dumps/provisioning/pcap djangosite_data/media/`
+   Set the four required secrets (`DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD`, `PGADMIN_DEFAULT_PASSWORD`, and `UMAMI_APP_SECRET`) to different random values, for example generated with `openssl rand -hex 32`. Then set your domain name and review the other settings. If ports 80, 443, or 5432 are already in use, for example by another reverse proxy on the same host, change the settings under `Network`.
 
-By provisioning with this data, you will also have created several users, whose usernames and passwords are identical:
+3. If you use a domain other than `suritrain.teuwen.net`, also update it in `djangosite/static/robots.txt` and `djangosite/static/.well-known/security.txt`. All other services, including nginx, use `SURITRAIN_DOMAIN` from `.env`.
+4. Start the platform, create the Umami database, give PgAdmin access to its data directory, and initialize the database:
 
-1. admin: a superuser with access to the admin webpage
-2. tester: a normal user, simulating the experience of a typical participant
-3. leaderboard: a dummy user that can be used to project a leaderboard in a classroom
-4. leaderboard_hidden: another dummy user, but this one shows the hidden test score on the leaderboard as well
+   ```bash
+   docker compose up -d --build
+   docker compose exec postgres createdb -U postgres umami
+   sudo chown -R 5050:5050 pgadmin_data
+   docker compose exec django /venv/bin/python3 manage.py migrate
+   docker compose exec django /venv/bin/python3 manage.py createsuperuser
+   ```
 
-### Set up worker
+   If you want to load our [sample scenarios](PROVISIONING.md) later, do not name the superuser `admin`, since they come with a user of that name.
 
-When dealing with a large number of simultaneous participants, it may be desirable to set up additional workers on other machines.
-Note that the worker machine needs to be able to access the web server and the database on the main instance.
-A worker will connect to the database and look for untested submissions, after which it will download relevant PCAPS and test submissions against those.
+5. Request TLS certificates for your domain and its `www.`, `umami.`, and `pgadmin.` subdomains. This stops the platform, so start it again afterwards:
 
-1. Adjust `docker-compose_worker.yml` so that `DATABASE_HOST` points to the server hosting the main instance and `N_WORKERS` specifies the number of additional workers to run.
-2. `docker compose -f docker-compose_worker.yml up -d --force-recreate --build`
+   ```bash
+   ./init-letsencrypt.sh
+   docker compose up -d
+   ```
 
-### Other commands
+You can now log in at `https://<your domain>/` with the superuser and add scenarios through the admin page at `https://<your domain>/admin`. To start with our sample scenarios, see [PROVISIONING.md](PROVISIONING.md).
 
-There are several commands and procedures that you will most likely not need, but that are useful to be aware of.
+### Additional test workers
 
-#### Updates
+When many participants submit rules at the same time, run additional test workers on other machines. A worker needs access to the main instance's database (port 5432) and downloads PCAPs from the website.
 
-If you make changes to the platform and wish to (partially) redeploy the platform, you can simply run the following commands.
+1. Clone the repository on the worker machine and copy the `.env` of the main instance to it. Add `DATABASE_HOST=<address of the main instance>`, and optionally `N_WORKERS=<number of test runners>` (6 by default).
+2. Start the workers:
 
-1. `docker compose cp djangosite/static django:/djangosite`
-2. `docker compose up -d --force-recreate --build --no-deps django nginx`
-3. `docker compose exec django /venv/bin/python3 manage.py makemigrations`
-4. `docker compose exec django /venv/bin/python3 manage.py migrate`
+   ```bash
+   docker compose -f docker-compose_worker.yml up -d --force-recreate --build
+   ```
 
-#### Rerun tests
+### Memory limits for larger deployments
 
-If you change tests or add new tests, you may want to retest past submissions. You can do so by running the following two commands.
+`docker-compose.yml` limits the memory of each service, so that a single service cannot take down the whole machine. A container that exceeds its limit has processes killed, even if the host has memory left. For a larger deployment, raise `mem_limit` of these services to match your host:
 
-1. `docker compose exec django /venv/bin/python3 manage.py retest &`
-2. `docker compose up -d --force-recreate --build --no-deps django`
+- **`django`** (4 GB): shared by the web server, a test runner, and the dashboard. Raise it when you increase `UWSGI_PROCESSES` in `.env` (about 120 MB per process) or collect many submissions, which the dashboard loads into memory. Set `memswap_limit` to the same value as `mem_limit` to keep swap disabled.
+- **`postgres`** (2 GB): raise it when you have many participants or additional test workers.
 
-#### Ensure all tests ran correctly
+Run `docker compose up -d` to apply the new limits, and `docker stats` to compare the actual memory usage with them. The additional test workers in `docker-compose_worker.yml` have no memory limit.
 
-Sometimes test results may appear incomplete if a container is stopped while running tests.
-If you want to verify that all submissions have been tested on all available and configured network traces, you can run the following command.
+## Running a workshop
 
-1. `docker compose exec django /venv/bin/python3 manage.py verifytestresults`
+Participants register themselves. By default, anyone who can reach the website can do so. To only let in people you invited, set a registration code (`REGISTRATION_PASSWORD`) and share it with them. The home page explains what taking part means. To create accounts through the admin page instead, set `REGISTRATION_ALLOWED=false` and add each account to a `Leaderboard - ...` group.
 
-#### Importing and exporting back-end database data
+To reveal the scores on hidden tests after the workshop, add the participants to the group `Leaderboard - Hidden` on the admin page. Participants in the group `Leaderboard - Hide` are not shown on the leaderboard.
 
-If you want to move your instance to a different machine, or just want to backup the data, you can use the following command to dump all database contents to a json file.
+### Distributing handouts
 
-1. `docker compose exec django /venv/bin/python3 manage.py dumpdata > djangosite/dumps/dumpdata.json`
+You can distribute PDF handouts in two ways:
 
-Note that the above command will not export any files uploaded via the admin portal that may be referenced in the database. Therefore, you should also make a copy of `djangosite_data/media` to restore later.
+- **Per experiment group**, for example with general instructions. Participants in the group `Experiment Group - N` see a **Handout** button in the navigation bar, which downloads `djangosite/handouts/groupN/handout.pdf`. The default is experiment group 1: everyone who registers themselves is added to `Experiment Group - 1`. To give all of them the same handout, you only need to place it in `group1` on the host:
 
-If you later want to import that json file, you can simply run the following command. Note that the dump must be available within the container.
+  ```bash
+  mkdir -p djangosite/handouts/group1
+  cp <your handout>.pdf djangosite/handouts/group1/handout.pdf
+  chmod -R a+rX djangosite/handouts
+  ```
 
-1. `docker compose exec django /venv/bin/python3 manage.py loaddata dumps/dumpdata.json`
+  The button appears on the next page load, without a restart. It is hidden for participants without an experiment group and when the file does not exist. Accounts created through the admin page are not in an experiment group until you add them to one.
 
-### Making handouts available through the platform
+  To give some participants a different handout, place it in, for example, `group2`, and move them from `Experiment Group - 1` to `Experiment Group - 2` on the admin page. A participant should be in only one experiment group.
+- **Per scenario**, for example with background on the attack. On the admin page, open the scenario and upload the file under **Details pdf**. A **Handout** link then appears on the scenario's page for all participants. These files are served from `/media/` without a login, so do not use them for confidential material.
 
-You can edit in the admin website the scenarios and upload a PDF file there for each scenario.
-Additionally, you can make an instruction lecture PDF to participants depending on their experiment group. Users that are a member of "Experiment Group 1" will be able to access a file `djangosite/handouts/group1/handout.pdf` if that file exists. The same goes for any other experiment group number.
+## Operations
 
-### Running a workshop
+| Task | Command |
+| --- | --- |
+| Update the platform after pulling changes | `docker compose up -d --force-recreate --build --no-deps django nginx` followed by `docker compose exec django /venv/bin/python3 manage.py migrate` |
+| Retest all submissions (e.g. after changing tests) | `docker compose exec django /venv/bin/python3 manage.py retest` and restart the `django` service |
+| Retest submissions with incomplete results | `docker compose exec django /venv/bin/python3 manage.py verifytestresults` |
+| Back up the database | `docker compose exec django /venv/bin/python3 manage.py dumpdata > djangosite/dumps/dumpdata.json`, plus a copy of `djangosite_data/media` |
+| Restore a backup | `docker compose exec django /venv/bin/python3 manage.py loaddata dumps/dumpdata.json` |
+| Disable the dashboard to save resources | Set `DISABLE_DASHBOARD=true` in `.env` |
 
-1. Provide instructions to prospective participants and collect relevant information through a questionnaire.
+Note that `retest` deletes all existing test results.
 
-Wait for responses to come in and then proceed with the following step, about 7 days before the planned activity.
+### Upgrading an instance that generated its own migrations
 
-1. Download Microsoft Forms Intake as Excel file and place it under `djangosite/forms`
-2. Modify `intake.py`,`credentials.py`, and `outtake.py` to reference the Excel file and contain correct details for date, location, experiment group, etc.
-3. `docker compose exec django /venv/bin/python3 manage.py intake`
+Earlier versions did not include database migrations and generated them during installation. Before pulling a version that includes `djangosite/main/migrations/0001_initial.py`, remove the locally generated migration files from `djangosite/main/migrations/` (keep `__init__.py`), pull, and mark the initial migration as applied:
 
-The last command will send emails to all participants with their username, some general instructions, and a link to the instruction lecture video.
+```bash
+docker compose exec django /venv/bin/python3 manage.py migrate main 0001 --fake
+```
 
-At the start of the workshop, run the following command to send out credentials to all registered users, enabling them to access the platform for the first time.
+## Contributing
 
-1. `docker compose exec django /venv/bin/python3 manage.py credentials`
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests, and CI. Known issues and planned improvements are tracked in the [GitHub issues](https://github.com/Koen1999/suritrain/issues).
 
-At the end of the workshop, you can run the following command to make the scores on the hidden tests visible to all users, and inform them about the outtake questionnaire.
+## License
 
-1. `docker compose exec django /venv/bin/python3 manage.py outtake`
-
-### Export experiment data
-
-To generate datasets for research from the data collected in the back-end, you can follow the following procedure.
-
-1. Download Microsoft Forms Lecture and Outtake as Excel files and place them under `djangosite/forms`
-2. Make modifications in `djangosite/main/management/commands/analyze.py` and `djangosite/main/grading.py` to work with the questions asked in the questionnaire if different.
-3. `docker compose exec django /venv/bin/python3 manage.py analyze`
-
-Running this command will generate the datasets described in the next section.
-
-## Collected datasets
-
-The datasets collected as part of the research describing rule engineering processes can be found in `djangosite/dumps`. The files in this directory correspond to the processes of the 60 participants recruited for this study. The subfolder called `pilot` contains the data corresponding to the experts recruited from the collaborating SOC in an identical format.
-
-For both groups, the dataset consists of 5 `.parquet` files, each representing a table (i.e., that you could load into a relational database). Each participant is associated with zero or more rules. Each valid rule that is submitted is associated with several results, describing outcomes on the tests available for the associated scenario. Updates represent changes between consecutively submitted rules by the same user for the same scenario. One update may consist of multiple changes, representing implementation-level modifications that we isolated.
-
-Parquet files can be loaded using `pandas.read_parquet()` or similar tools. The `analysis.ipynb` notebook can be used as an elaborate example of how to process these files.
-
-## Data analysis and figures for the manuscript
-
-The analysis of the dataset was performed using the `analysis.ipynb` notebook using the dependency versions specified in `requirements.txt`.
-The notebook allows for fully replicating all numbers and figures that describe these datasets contained in our manuscript.
+SuriTrain is licensed under the [EUPL-1.2](LICENSE).

@@ -1,0 +1,153 @@
+# With the PROXY protocol (see NGINX_HTTPS_OPTIONS in .env.example), use the client address sent by the
+# reverse proxy. It connects through the Docker networks in docker-compose.yml. No effect otherwise.
+real_ip_header   proxy_protocol;
+set_real_ip_from 172.30.0.0/16;
+
+include sites-enabled/suritrain.d/redirect.conf;
+
+server {
+    listen          80;
+    listen          [::]:80;
+    server_name     ${SURITRAIN_DOMAIN} localhost django.localhost;
+
+    error_log sites-enabled/suritrain.d/logs/http_error.log debug;
+
+    if ($badagent) {
+        return 403;
+    }
+
+    include sites-enabled/suritrain.d/certbot.conf;
+
+    if ($is_local = 0) {
+        return 301 https://$host$request_uri;
+    }
+
+    location ~* ^/(\.well-known/.*)|(.+\.(txt))$ {
+        add_header  X-Robots-Tag "noindex, nosnippet";
+        add_header Cache-Control "public, must-revalidate, noarchive";
+        expires             60s;
+
+        access_log          sites-enabled/suritrain.d/logs/static-root.log main_log buffer=512k flush=1m;
+        root                /djangosite_dynamic/static/;
+        
+        include sites-enabled/suritrain.d/security.conf;
+        include sites-enabled/suritrain.d/gzip.conf;
+    }
+
+    location /static/ {
+        add_header Cache-Control "public, must-revalidate, noarchive";
+        expires             7d;
+
+        access_log          sites-enabled/suritrain.d/logs/static.log main_log buffer=512k flush=1m;
+        alias               /djangosite_dynamic/static/;
+        
+        include sites-enabled/suritrain.d/security.conf;
+        include sites-enabled/suritrain.d/gzip.conf;
+    }
+
+    location /media/ {
+        add_header Cache-Control "private, no-store, must-revalidate, noarchive";
+        expires             7d;
+
+        access_log          sites-enabled/suritrain.d/logs/media.log main_log buffer=512k flush=1m;
+        alias               /djangosite_data/media/;
+        
+        include sites-enabled/suritrain.d/security.conf;
+        include sites-enabled/suritrain.d/gzip.conf;
+    }
+
+    # Provisioning archive with sample scenarios and PCAPs, see PROVISIONING.md.
+    location = /provisioning.zip {
+        add_header Cache-Control "public, max-age=3600";
+        expires             1h;
+
+        access_log          sites-enabled/suritrain.d/logs/provisioning.log main_log buffer=512k flush=1m;
+        root                /djangosite_data/public/;
+
+        include sites-enabled/suritrain.d/security.conf;
+    }
+
+    location / {
+        add_header Cache-Control "max-age=0, no-cache, no-store, must-revalidate, private";
+        expires             0s;
+
+        access_log  sites-enabled/suritrain.d/logs/django.log main_log buffer=512k flush=1m;
+
+        include             sites-enabled/suritrain.d/uwsgi_params;
+        uwsgi_pass          django:8080;
+        
+        include sites-enabled/suritrain.d/security.conf;
+    }
+}
+
+server {
+    listen          443 ssl ${NGINX_HTTPS_OPTIONS};
+    listen          [::]:443 ssl ${NGINX_HTTPS_OPTIONS};
+    server_name     ${SURITRAIN_DOMAIN} localhost django.localhost;
+    include sites-enabled/suritrain.d/ssl*.conf;
+
+    error_log sites-enabled/suritrain.d/logs/https_error.log debug;
+
+    if ($badagent) {
+        return 403;
+    }
+
+    include sites-enabled/suritrain.d/certbot.conf;
+
+    location ~* ^/(\.well-known/.*)|(.+\.(txt))$ {
+        add_header  X-Robots-Tag "noindex, nosnippet";
+        add_header Cache-Control "public, must-revalidate, noarchive";
+        expires             60s;
+        access_log          sites-enabled/suritrain.d/logs/static-root.log main_log buffer=512k flush=1m;
+        root                /djangosite_dynamic/static/;
+        
+        include sites-enabled/suritrain.d/security.conf;
+        include sites-enabled/suritrain.d/gzip.conf;
+    }
+
+    location /static/ {
+        add_header Cache-Control "public, must-revalidate, noarchive";
+        expires             7d;
+        access_log          sites-enabled/suritrain.d/logs/static.log main_log buffer=512k flush=1m;
+        alias               /djangosite_dynamic/static/;
+        
+        include sites-enabled/suritrain.d/security.conf;
+        include sites-enabled/suritrain.d/gzip.conf;
+    }
+
+    location /media/ {
+        add_header Cache-Control "private, no-store, must-revalidate, noarchive";
+        expires             7d;
+        access_log          sites-enabled/suritrain.d/logs/media.log main_log buffer=512k flush=1m;
+        alias               /djangosite_data/media/;
+        
+        include sites-enabled/suritrain.d/security.conf;
+        include sites-enabled/suritrain.d/gzip.conf;
+    }
+
+    # Provisioning archive with sample scenarios and PCAPs, see PROVISIONING.md.
+    location = /provisioning.zip {
+        add_header Cache-Control "public, max-age=3600";
+        expires             1h;
+
+        access_log          sites-enabled/suritrain.d/logs/provisioning.log main_log buffer=512k flush=1m;
+        root                /djangosite_data/public/;
+
+        include sites-enabled/suritrain.d/security.conf;
+    }
+
+    location / {
+        add_header Cache-Control "max-age=0, no-cache, no-store, must-revalidate, private";
+        expires             0s;
+
+        access_log  sites-enabled/suritrain.d/logs/django.log main_log buffer=512k flush=1m;
+
+        include             sites-enabled/suritrain.d/uwsgi_params;
+        uwsgi_pass          django:8080;
+
+        include sites-enabled/suritrain.d/security.conf;
+    }
+}
+
+include sites-enabled/suritrain.d/umami.conf;
+include sites-enabled/suritrain.d/pgadmin.conf;

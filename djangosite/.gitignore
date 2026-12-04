@@ -3,11 +3,15 @@
 venv/
 node_modules/
 
-djangosite/static/js/*
-djangosite/static/css/*
+# Generated from package-lock.json and static/scss when the container starts, see entrypoint.sh
+static/css/
+static/font/*
+!static/font/placeholder
+static/js/bootstrap.*
+static/js/enums.*
+static/js/jquery.*
+static/js/popper*
 
 djangosite/media/retrieved/*
-
-djangosite/main/migrations/
 
 djangosite/db.sqlite3

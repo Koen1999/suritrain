@@ -1,9 +1,10 @@
-from typing import Optional
+from typing import Any
 
 from django import forms
 from django.conf import settings
 from django.contrib.auth.forms import UserCreationForm, UsernameField
 from django.contrib.auth.models import User
+from django.contrib.auth.validators import ASCIIUsernameValidator
 from django.core.exceptions import ValidationError
 
 
@@ -15,29 +16,16 @@ class RegisterForm(UserCreationForm):
         widget=forms.TextInput(),
     )
 
-    informed_consent = forms.ChoiceField(
-        choices={"false": False, "true": True},
-        required=True,
-        widget=forms.RadioSelect(),
-    )
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["username"].validators.append(ASCIIUsernameValidator())
+        if not settings.REGISTRATION_PASSWORD:
+            del self.fields["code"]
 
-    @property
-    def accept_informed_consent(self) -> bool:
-        return self.cleaned_data.get("informed_consent") == "true"
-
-    def clean_code(self) -> Optional[str]:
-        code = self.cleaned_data.get("code")
-
-        if (
-            code is None
-            or not isinstance(code, str)
-            or (
-                getattr(settings, "REGISTRATION_PASSWORD", None) is not None
-                and code != getattr(settings, "REGISTRATION_PASSWORD", None)
-            )
-        ):
-            self._update_errors(ValidationError({"code": "Invalid registration code."}))
-            return None
+    def clean_code(self) -> str:
+        code = self.cleaned_data["code"]
+        if code != settings.REGISTRATION_PASSWORD:
+            raise ValidationError("Invalid registration code.")
         return code
 
     class Meta:
@@ -47,8 +35,6 @@ class RegisterForm(UserCreationForm):
             "password1",
             "password2",
             "email",
-            # "accept_informed_consent",
-            "informed_consent",
             "code",
         ]
         field_classes = {"username": UsernameField}

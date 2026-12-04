@@ -1,15 +1,24 @@
 #!/bin/sh
+# Requests a TLS certificate for SURITRAIN_DOMAIN (see .env) and its subdomains.
+
+cd "$(dirname "$0")" || exit 1
 
 if ! [ -x "$(command -v docker compose)" ]; then
   echo 'Error: docker compose is not installed.' >&2
   exit 1
 fi
 
-cert_name="ctf.anonymized.net"
-domains=(ctf.anonymized.net www.ctf.anonymized.net umami.ctf.anonymized.net pgadmin.ctf.anonymized.net)
+if ! [ -f .env ]; then
+  echo 'Error: .env does not exist. Copy .env.example to .env and adjust it first.' >&2
+  exit 1
+fi
+
+# Use the same domain name and default as docker-compose.yml.
+domain=$(sed -n 's/^SURITRAIN_DOMAIN=//p' .env | tail -n 1 | tr -d "\"' \r")
+domain=${domain:-suritrain.teuwen.net}
+domains="$domain www.$domain umami.$domain pgadmin.$domain"
 rsa_key_size=4096
 elliptic_curve="secp384r1"
-data_path="./certbot"
 email="" # Adding a valid address is strongly recommended
 staging=0 # Set to 1 if you're testing your setup to avoid hitting request limits
 
@@ -27,7 +36,7 @@ sleep 5
 echo
 
 echo "### Creating dummy certificate for $domains ..."
-path="/etc/letsencrypt/live/$domains"
+path="/etc/letsencrypt/live/$domain"
 docker compose run --rm --entrypoint "\
   mkdir -p $path" certbot
 echo
@@ -36,13 +45,11 @@ docker compose run --rm --entrypoint "\
     -keyout '$path/privkey.pem' \
     -out '$path/fullchain.pem' \
     -subj '/CN=localhost'" certbot
+# nginx also needs the certificate chain to start.
+docker compose run --rm --entrypoint "\
+  cp $path/fullchain.pem $path/chain.pem" certbot
 sleep 5
 echo
-
-if [ -f "nginx/sites-enabled/anonymized.net.d/ssl_letsencrypt.conf" ]; then
-  echo "Adapting Nginx SSL Configuration"
-  mv nginx/sites-enabled/anonymized.net.d/ssl_letsencrypt.conf nginx/sites-enabled/anonymized.net.d/ssl_letsencrypt.conf.inactive
-fi
 
 echo "### Starting nginx ..."
 docker compose up --force-recreate -d nginx certbot
@@ -51,17 +58,16 @@ echo
 
 echo "### Deleting dummy certificate for $domains ..."
 docker compose run --rm --entrypoint "\
-  rm -Rf /etc/letsencrypt/live/$domains && \
-  rm -Rf /etc/letsencrypt/archive/$domains && \
-  rm -Rf /etc/letsencrypt/renewal/$domains.conf" certbot
+  rm -Rf /etc/letsencrypt/live/$domain \
+    /etc/letsencrypt/archive/$domain \
+    /etc/letsencrypt/renewal/$domain.conf" certbot
 echo
 
 echo "### Requesting Let's Encrypt certificate for $domains ..."
-#Join $domains to -d args
+# Join the domains to -d args
 domain_args=""
-for domain in "${domains[@]}"; do
-  echo $domain
-  domain_args="$domain_args -d $domain"
+for name in $domains; do
+  domain_args="$domain_args -d $name"
 done
 
 # Select appropriate email arg
@@ -80,15 +86,12 @@ docker compose run --rm --entrypoint "\
     $domain_args \
     --rsa-key-size $rsa_key_size \
     --elliptic-curve $elliptic_curve \
-    --cert-name $cert_name \
+    --cert-name $domain \
     --agree-tos \
     --force-renewal \
     --verbose" certbot
 sleep 5
 echo
-
-echo "Restoring Nginx SSL Configuration"
-mv nginx/sites-enabled/anonymized.net.d/ssl_letsencrypt.conf.inactive nginx/sites-enabled/anonymized.net.d/ssl_letsencrypt.conf
 
 echo "### Stopping all containers ..."
 docker compose down

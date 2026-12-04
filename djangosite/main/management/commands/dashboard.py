@@ -1,47 +1,78 @@
+import logging
 import os
+import tempfile
+import time
 from typing import Optional
 
 import pandas
+from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.db import close_old_connections
 
-from .analyze2 import get_dataframes
+from ...dashboard_data import InsufficientDataError, get_dataframes
+
+DASHBOARD_DIR = "dumps/dashboard"
+DATAFRAME_NAMES = ("participant", "rule", "result", "change")
+
+logger = logging.getLogger(__name__)
+
+
+def write_parquet_atomically(df: pandas.DataFrame, path: str) -> None:
+    """Write to a temporary file in the same directory, then atomically replace `path`.
+
+    This prevents the web workers from reading a partially written file.
+    """
+    directory = os.path.dirname(path) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=directory, suffix=".parquet.tmp")
+    os.close(fd)
+    try:
+        df.to_parquet(tmp_path)
+        # Only the owner can read temporary files, but the web workers run as a different user.
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, path)
+    except BaseException:
+        os.remove(tmp_path)
+        raise
 
 
 class Command(BaseCommand):
-    help = "Starts workers for the Dashboard in the background."
+    help = "Periodically rebuilds the data shown on the dashboard."
 
     def handle(self, *args, **options) -> None:  # noqa: ANN002, ANN003, ARG002
-        os.makedirs("dumps/dashboard", exist_ok=True)
+        os.makedirs(DASHBOARD_DIR, exist_ok=True)
 
-        if str(os.environ.get("DISABLE_DASHBOARD", "False")).lower() == "true":
+        if settings.DISABLE_DASHBOARD:
+            logger.info("The dashboard is disabled (DISABLE_DASHBOARD).")
             return
 
         while True:
-            participant_df, rule_df, result_df, update_df, change_df = get_dataframes()
+            close_old_connections()
+            try:
+                dataframes = get_dataframes()
+            except InsufficientDataError as e:
+                logger.info("Not enough data to build the dashboard yet: %s", e)
+            except Exception:
+                logger.exception("Failed to build the dashboard data")
+            else:
+                for name, df in zip(DATAFRAME_NAMES, dataframes, strict=True):
+                    write_parquet_atomically(
+                        df, os.path.join(DASHBOARD_DIR, f"{name}.parquet")
+                    )
 
-            participant_df.to_parquet("dumps/dashboard/participant.parquet")
-            rule_df.to_parquet("dumps/dashboard/rule.parquet")
-            result_df.to_parquet("dumps/dashboard/result.parquet")
-            update_df.to_parquet("dumps/dashboard/update.parquet")
-            change_df.to_parquet("dumps/dashboard/change.parquet")
+            time.sleep(settings.DASHBOARD_REFRESH_SECONDS)
 
 
-def get_dashboard_dataframes() -> Optional[
-    tuple[
-        pandas.DataFrame,
-        pandas.DataFrame,
-        pandas.DataFrame,
-        pandas.DataFrame,
-        pandas.DataFrame,
+def get_dashboard_dataframes() -> (
+    Optional[
+        tuple[pandas.DataFrame, pandas.DataFrame, pandas.DataFrame, pandas.DataFrame]
     ]
-]:
+):
     try:
-        participant_df = pandas.read_parquet("dumps/dashboard/participant.parquet")
-        rule_df = pandas.read_parquet("dumps/dashboard/rule.parquet")
-        result_df = pandas.read_parquet("dumps/dashboard/result.parquet")
-        update_df = pandas.read_parquet("dumps/dashboard/update.parquet")
-        change_df = pandas.read_parquet("dumps/dashboard/change.parquet")
-
-        return participant_df, rule_df, result_df, update_df, change_df
+        participant_df, rule_df, result_df, change_df = (
+            pandas.read_parquet(os.path.join(DASHBOARD_DIR, f"{name}.parquet"))
+            for name in DATAFRAME_NAMES
+        )
     except FileNotFoundError:
         return None
+
+    return participant_df, rule_df, result_df, change_df

@@ -1,11 +1,16 @@
+# Additional test workers on another machine. They connect to the main instance's PostgreSQL
+# (published on port 5432) and download PCAPs from SURITRAIN_DOMAIN. Use the `.env` of the main
+# instance, and add DATABASE_HOST (the main instance) and optionally N_WORKERS to it.
 services:
   django_worker:
-    build: 
+    build:
       context: ./djangosite
-      dockerfile: Dockerfile_worker
+      dockerfile: Dockerfile
+    entrypoint: ["/bin/sh", "/djangosite/entrypoint_worker.sh"]
+    env_file: .env
     environment:
-      DATABASE_HOST: host.docker.internal
-      N_WORKERS: 6
+      DATABASE_HOST: ${DATABASE_HOST:-host.docker.internal}
+      N_WORKERS: ${N_WORKERS:-6}
     volumes:
       - ./djangosite:/djangosite:rw
       - djangosite_dynamic:/djangosite_dynamic:rw

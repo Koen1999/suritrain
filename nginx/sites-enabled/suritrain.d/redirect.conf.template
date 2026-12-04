@@ -1,0 +1,26 @@
+server {
+    listen 80;
+    listen [::]:80;
+    server_name www.${SURITRAIN_DOMAIN};
+
+    error_log sites-enabled/suritrain.d/logs/http_error.log debug;
+
+    include sites-enabled/suritrain.d/certbot.conf;
+
+    if ($is_local = 0) {
+        return 301 https://${SURITRAIN_DOMAIN}$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl ${NGINX_HTTPS_OPTIONS};
+    listen [::]:443 ssl ${NGINX_HTTPS_OPTIONS};
+    server_name www.${SURITRAIN_DOMAIN};
+    include sites-enabled/suritrain.d/ssl.conf;
+
+    error_log sites-enabled/suritrain.d/logs/https_error.log debug;
+
+    include sites-enabled/suritrain.d/certbot.conf;
+
+    return 301 $scheme://${SURITRAIN_DOMAIN}$request_uri;
+}

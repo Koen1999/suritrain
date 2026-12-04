@@ -1,0 +1,9 @@
+{% extends "main/error.html" %}
+{# Django renders this page for Http404. Without a message, `exception` is the name of the exception class. #}
+
+{% block title %}SuriTrain - Page not found{% endblock %}
+{% block title2 %}SuriTrain - Page not found{% endblock %}
+
+{% block code %}404{% endblock %}
+{% block heading %}Page not found{% endblock %}
+{% block message %}{% if exception == "Resolver404" or exception == "Http404" %}This page does not exist.{% else %}{{ exception }}{% endif %}{% endblock %}

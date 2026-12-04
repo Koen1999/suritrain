@@ -1,0 +1,4 @@
+ssl_certificate     /letsencrypt/live/${SURITRAIN_DOMAIN}/fullchain.pem;
+ssl_certificate_key /letsencrypt/live/${SURITRAIN_DOMAIN}/privkey.pem;
+include             ssl/ssl.conf;
+ssl_dhparam         ssl/dhparam.pem;

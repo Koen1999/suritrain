@@ -2,17 +2,17 @@
 {% load static %}
 
 {% block title %}
-ANONYMIZED - CTF Website - Dashboard Scenario User
+SuriTrain - Dashboard Scenario User
 {% endblock %}
 {% block title2 %}
-ANONYMIZED - CTF Website - Dashboard Scenario User
+SuriTrain - Dashboard Scenario User
 {% endblock %}
 
 {% block description %}
 {% endblock %}
 
 {% block keywords %}
-Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, ANONYMIZED
+Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, SuriTrain
 {% endblock %}
 
 {% block opengraph %}
@@ -23,18 +23,18 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
 
 {% block content %}
 <div class="container-sm">
-  <h2 class="pt-4">Dashboard {{scenario.title}} Scenario - {{user.username}} ({{user.id}})</h2>
+  <h2 class="pt-4">Dashboard {{scenario.title}} Scenario - {{participant.username}} ({{participant.id}})</h2>
   <p class="lead"><small>Visualizations are not live and may show results from up to several minutes ago.</small></p>
     <div class="row">
     <div class="col-sm-6">
       <figure class="figure">
         <img
-          src="data:image/png;base64,{{image_engineering_process_base64}}"
+          src="data:image/svg+xml;base64,{{image_engineering_process_base64}}"
           class="figure-img img-fluid"
         />
         <figcaption class="figure-caption">
-            An overview of of the rule engineering process followed by
-trainee {{user.id}} in the {{scneario.title}} scenario
+            An overview of the rule engineering process followed by
+trainee {{participant.id}} in the {{scenario.title}} scenario.
         </figcaption>
       </figure>
     </div>

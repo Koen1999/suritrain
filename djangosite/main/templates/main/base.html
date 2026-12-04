@@ -11,31 +11,31 @@
     <link rel="preload" href="{% static 'js/jquery.min.js' %}" as="script" type="application/javascript">
     <link rel="preload" href="{% static 'js/popper.min.js' %}" as="script" type="application/javascript">
     <link rel="preload" href="{% static 'js/bootstrap.min.js' %}" as="script" type="application/javascript">
-    <link rel="preload" href="https://umami.ctf.anonymized.net/script.js" as="script" type="application/javascript">
+    {% if UMAMI_WEBSITE_ID %}<link rel="preload" href="{{ UMAMI_SCRIPT_URL }}" as="script" type="application/javascript">{% endif %}
     {% block preload %}{% endblock %}
 
     <title>{% block title %}{% endblock %}</title>
 
     <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}">
 
-    <meta name="author" content="ANONYMIZED">
+    <meta name="author" content="{{ SURITRAIN_ORGANIZER_NAME }}">
     <meta name="description" content="{% block description %}{% endblock %}">
     <meta name="keywords" content="{% block keywords %}{% endblock %}">
 
     <meta property="og:title" content="{% block title2 %}{% endblock %}">
-    <meta property="og:url" content="https://ctf.anonymized.net{{ request.path }}">
-    <meta property="og:image" content="https://ctf.anonymized.net{% static 'jpg/picture.jpg' %}">
+    <meta property="og:url" content="{{ SURITRAIN_URL }}{{ request.path }}">
+    <meta property="og:image" content="{{ SURITRAIN_URL }}{% static 'jpg/picture.jpg' %}">
     <meta property="og:image:type" content="image/jpeg">
-    <meta property="og:image:alt" content="ANONYMIZED">
+    <meta property="og:image:alt" content="SuriTrain">
     <meta property="og:locale" content="en_NL">
     <meta property="og:locale:alternate" content="en_US, en_GB">
-    <meta property="og:site_name" content="ANONYMIZED">
+    <meta property="og:site_name" content="SuriTrain">
     {% block opengraph %}{% endblock %}
 
     <link href="{% static 'css/theme.css' %}" rel="stylesheet">
     <link href="{% static 'font/bootstrap-icons.min.css' %}" rel="stylesheet">
 
-    <link rel="canonical" href="https://ctf.anonymized.net{{ request.path }}">
+    <link rel="canonical" href="{{ SURITRAIN_URL }}{{ request.path }}">
 
 </head>
 
@@ -63,8 +63,10 @@
 
     {% block scripts %}{% endblock %}
     
-    <script async src="https://umami.ctf.anonymized.net/script.js" data-website-id="01e96423-7920-4044-9cde-74a14401ad03"
-        data-do-not-track="true" data-domains="ctf.anonymized.net"></script>
+    {% if UMAMI_WEBSITE_ID %}
+    <script async src="{{ UMAMI_SCRIPT_URL }}" data-website-id="{{ UMAMI_WEBSITE_ID }}"
+        data-do-not-track="true" data-domains="{{ SURITRAIN_DOMAIN }}"></script>
+    {% endif %}
     <script type="text/javascript">
         (() => {
             const name = 'internal-link-click';

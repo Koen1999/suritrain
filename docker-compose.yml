@@ -7,28 +7,36 @@ services:
     environment:
       POSTGRES_DB: django
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ANONYMIZED
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
       POSTGRES_PORT: 5432
     volumes:
       - ./postgres_data:/var/lib/postgresql/data:rw
     restart: unless-stopped
+    mem_limit: 2g
+    # Published so that test workers on other machines can reach the database.
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PUBLISH:-5432}:5432"
     networks:
       - back
 
   django:
-    build: 
+    build:
       context: ./djangosite
       dockerfile: Dockerfile
+    env_file: .env
     environment:
       DATABASE_HOST: postgres
       N_WORKERS: 1
+      UWSGI_PROCESSES: ${UWSGI_PROCESSES:-4}
+      UWSGI_THREADS: ${UWSGI_THREADS:-4}
     volumes:
       - ./djangosite:/djangosite:rw
       - djangosite_dynamic:/djangosite_dynamic:rw
       - ./djangosite_data:/djangosite_data:rw
     restart: unless-stopped
+    # Keeps a memory-hungry request from taking down the whole machine. The equal swap limit means no swap.
+    mem_limit: 4g
+    memswap_limit: 4g
     networks:
       - middle
       - back
@@ -38,8 +46,10 @@ services:
   umami:
     image: ghcr.io/umami-software/umami:postgresql-latest
     environment:
-      DATABASE_URL: postgresql://postgres:ANONYMIZED@postgres:5432/umami
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/umami
+      APP_SECRET: ${UMAMI_APP_SECRET:?Set UMAMI_APP_SECRET in .env (see .env.example)}
     restart: unless-stopped
+    mem_limit: 512m
     networks:
       - middle2
       - back
@@ -51,16 +61,25 @@ services:
     volumes:
       - ./pgadmin_data:/var/lib/pgadmin
     environment:
-      PGADMIN_DEFAULT_EMAIL: ANONYMIZED
-      PGADMIN_DEFAULT_PASSWORD: ANONYMIZED
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?Set PGADMIN_DEFAULT_PASSWORD in .env}
     restart: unless-stopped
+    mem_limit: 768m
     networks:
       - middle3
       - back
 
   nginx:
     image: nginx
-    command: "/bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & nginx -g \"daemon off;\"'"
+    command: "/bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g \"daemon off;\"'"
+    environment:
+      SURITRAIN_DOMAIN: ${SURITRAIN_DOMAIN:-suritrain.teuwen.net}
+      NGINX_HTTPS_OPTIONS: ${NGINX_HTTPS_OPTIONS:-}
+      # On startup, the image's entrypoint fills in these variables in each *.conf.template file and
+      # writes the result to the *.conf file next to it.
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/sites-enabled
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/sites-enabled
+      NGINX_ENVSUBST_FILTER: ^(SURITRAIN_DOMAIN|NGINX_HTTPS_OPTIONS)$$
     volumes:
       - djangosite_dynamic:/djangosite_dynamic:ro
       - ./djangosite_data:/djangosite_data:ro
@@ -68,9 +87,10 @@ services:
       - letsencrypt:/letsencrypt:ro
       - certbot:/certbot:ro
     restart: unless-stopped
+    mem_limit: 256m
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PUBLISH:-80}:80"
+      - "${HTTPS_PUBLISH:-443}:443"
     networks:
       - front
       - middle
@@ -88,6 +108,7 @@ services:
       - letsencrypt:/etc/letsencrypt:rw
       - certbot:/var/www/certbot:rw
     restart: unless-stopped
+    mem_limit: 256m
     networks:
       - isolated
     depends_on:

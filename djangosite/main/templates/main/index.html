@@ -2,17 +2,17 @@
 {% load static %}
 
 {% block title %}
-ANONYMIZED - CTF Website - Home
+SuriTrain - Home
 {% endblock %}
 {% block title2 %}
-ANONYMIZED - CTF Website - Home
+SuriTrain - Home
 {% endblock %}
 
 {% block description %}
 {% endblock %}
 
 {% block keywords %}
-Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, ANONYMIZED
+Network Security Research, Intrusion Detection, Incident Response, Digital Forensics, SuriTrain
 {% endblock %}
 
 {% block opengraph %}
@@ -78,6 +78,8 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
 
     <h3 class="pt-4">Questions</h3> {% endcomment %}
 
+    {% include "main/enrollment.html" %}
+
     <div class="row">
         {% if user.is_authenticated %}
             <a class="btn btn-primary fs-6 my-2 p-2" type="button" href="{% url 'main:scenario_first' %}">
@@ -87,9 +89,14 @@ Network Security Research, Intrusion Detection, Incident Response, Digital Foren
             <a class="btn btn-primary fs-6 my-2 p-2" type="button" href="{% url 'main:login' %}">
                 Click here to login
             </a>
+            {% if REGISTRATION_ALLOWED %}
+            <a class="btn btn-primary fs-6 my-2 p-2" type="button" href="{% url 'main:register' %}">
+                Click here to register
+            </a>
+            {% endif %}
         {% endif %}
     </div>
 
-    If you have any questions about the CTF activity, the research, the informed consent form, or anything else, please <a href="mailto:ANONYMIZED">contact the organizers</a>.
+    If you have any questions about the CTF activity or anything else, please {% if SURITRAIN_CONTACT_EMAIL %}<a href="mailto:{{ SURITRAIN_CONTACT_EMAIL }}">contact the organizers</a>{% else %}contact the organizers{% endif %}.
 </div>
 {% endblock %}
