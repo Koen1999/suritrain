@@ -4,7 +4,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.http import HttpRequest
 
-from main.utils import get_user_handout
+from main.utils import get_suricata_docs_url, get_user_handout
 
 
 def handout(request: HttpRequest) -> dict[str, Any]:
@@ -20,6 +20,7 @@ def platform_settings(request: HttpRequest) -> dict[str, Any]:  # noqa: ARG001
     return {
         "REGISTRATION_ALLOWED": getattr(settings, "REGISTRATION_ALLOWED", False),
         "REGISTRATION_PASSWORD": getattr(settings, "REGISTRATION_PASSWORD", None),
+        "SURICATA_DOCS_URL": get_suricata_docs_url(),
         "SURITRAIN_DOMAIN": settings.SURITRAIN_DOMAIN,
         "SURITRAIN_URL": settings.SURITRAIN_URL,
         "SURITRAIN_CONTACT_EMAIL": settings.SURITRAIN_CONTACT_EMAIL,

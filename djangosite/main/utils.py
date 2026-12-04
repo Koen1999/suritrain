@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Optional, TypedDict
 
@@ -34,6 +35,35 @@ DESIGN_PRINCIPLES: dict[str, str] = {
     "P004": "No Generalized Characteristic",
     "P005": "No Generalized Position",
 }
+
+
+@lru_cache(maxsize=1)
+def get_suricata_version() -> str:
+    """Return the version of the installed Suricata, e.g. "8.0.8", or an empty string if unknown."""
+    try:
+        output = subprocess.run(  # noqa: S603
+            [SURICATA_PATH, "-V"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        logger.exception("Failed to determine the Suricata version")
+        return ""
+
+    match = re.search(r"Suricata version (.+?)(?: RELEASE)?\s*$", output, re.MULTILINE)
+    return match[1] if match is not None else ""
+
+
+def get_suricata_docs_url() -> str:
+    """Return the URL of the rule documentation for the installed Suricata version."""
+    version = get_suricata_version()
+    # Only releases have their own documentation, so fall back to the latest for other versions.
+    release = (
+        f"suricata-{version}" if re.fullmatch(r"\d+\.\d+\.\d+", version) else "latest"
+    )
+    return f"https://docs.suricata.io/en/{release}/rules/"
 
 
 def format_rule(rule: str) -> Optional[str]:

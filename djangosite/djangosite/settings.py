@@ -176,7 +176,7 @@ PASSWORD_HASHERS = [
 # Nearly every page is live (test results, leaderboard), so pages are not cached by default. A view can
 # opt in with @cache_control(max_age=...), which has no effect on pages that set a cookie, such as those
 # with a CSRF token.
-CACHE_MIDDLEWARE_SECONDS = 600
+CACHE_MIDDLEWARE_SECONDS = 0
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/

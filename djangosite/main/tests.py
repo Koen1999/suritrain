@@ -21,8 +21,8 @@ from django.urls import reverse
 from .dashboard_data import get_dataframes
 from .management.commands.dashboard import write_parquet_atomically
 from .models import Pcap, Result, Scenario, Submission, Test
-from .service import TestService, get_suricata_version, grade
-from .utils import get_scores
+from .service import TestService, grade
+from .utils import get_scores, get_suricata_docs_url, get_suricata_version
 
 RULE = 'alert tcp any any -> any any (msg:"Test"; content:"test"; sid:1; rev:1;)'
 
@@ -61,6 +61,19 @@ class PlatformTests(TestCase):
         for name in ("main:index", "main:login", "main:register"):
             with self.subTest(page=name):
                 self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+
+    def test_status_is_not_cached(self) -> None:
+        self.client.force_login(self.participant)
+        url = reverse("main:status", args=[self.scenario.pk])
+        before = self.client.get(url).json()
+        Submission.objects.create(
+            user=self.participant,
+            scenario=self.scenario,
+            rule=RULE,
+            valid=True,
+            check_only=False,
+        )
+        self.assertNotEqual(self.client.get(url).json(), before)
 
     def test_participant_pages(self) -> None:
         urls = [
@@ -511,6 +524,22 @@ class WorkerTests(TestCase):
 
     def test_suricata_version(self) -> None:
         self.assertRegex(get_suricata_version(), r"^\d+\.\d+\.\d+")
+
+    def test_suricata_docs_url(self) -> None:
+        for version, release in (
+            ("8.0.8", "suricata-8.0.8"),
+            ("9.0.0-dev", "latest"),
+            ("", "latest"),
+        ):
+            with (
+                self.subTest(version=version),
+                mock.patch("main.utils.get_suricata_version", return_value=version),
+            ):
+                url = f"https://docs.suricata.io/en/{release}/rules/"
+                self.assertEqual(get_suricata_docs_url(), url)
+
+        response = self.client.get(reverse("main:login"))
+        self.assertContains(response, f'href="{get_suricata_docs_url()}"')
 
     def test_grade(self) -> None:
         self.assertEqual(

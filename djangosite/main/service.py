@@ -4,12 +4,10 @@ import logging
 import math
 import os
 import random
-import re
 import subprocess
 import tempfile
 import time
 import urllib.request
-from functools import lru_cache
 
 import deepmerge
 import psutil
@@ -19,7 +17,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from .models import Pcap, Result, Submission, Test
-from .utils import SURICATA_PATH, format_rule
+from .utils import SURICATA_PATH, format_rule, get_suricata_version
 
 PCAP_HOST_URL = settings.PCAP_HOST_URL
 N_WORKERS = int(os.environ.get("N_WORKERS", math.floor((os.cpu_count() or 1) * 0.85)))
@@ -229,25 +227,6 @@ with open("/etc/suricata/suricata.yaml", "r") as suricata_yaml_file:
 suricata_yaml = _merger.merge(default_suricata_yaml, yaml.safe_load(_SURICATA_YAML))
 
 logger = logging.getLogger(__name__)
-
-
-@lru_cache(maxsize=1)
-def get_suricata_version() -> str:
-    """Return the version of the installed Suricata, e.g. "8.0.8", or an empty string if unknown."""
-    try:
-        output = subprocess.run(  # noqa: S603
-            [SURICATA_PATH, "-V"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        logger.exception("Failed to determine the Suricata version")
-        return ""
-
-    match = re.search(r"Suricata version (.+?)(?: RELEASE)?\s*$", output, re.MULTILINE)
-    return match[1] if match is not None else ""
 
 
 def read_log(path: str) -> str | None:
