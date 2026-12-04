@@ -32,7 +32,7 @@ CI fails when a model change has no migration.
 
 ## Updating frontend dependencies
 
-The Docker image installs the exact versions in `djangosite/package-lock.json`. To update them, for example to fix vulnerabilities, run the following command in `djangosite` and commit the new lock file. After restarting the `django` container, also commit the files that changed in `djangosite/static`.
+The Docker image installs the exact versions in `djangosite/package-lock.json`. To update them, for example to fix vulnerabilities, run the following command in `djangosite` and commit the new lock file. Then rebuild the image with `docker compose up -d --build django`. The container generates the Bootstrap, Bootstrap Icons, jQuery, and Popper files and `theme.css` in `djangosite/static` when it starts, so these are not committed.
 
 ```bash
 npm update --package-lock-only && npm audit fix --package-lock-only

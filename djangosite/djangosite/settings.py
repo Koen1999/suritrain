@@ -82,6 +82,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     # "django.middleware.gzip.GZipMiddleware", # handled by nginx
     "django.middleware.security.SecurityMiddleware",
+    "django.middleware.cache.UpdateCacheMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -89,9 +90,8 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     # "django.middleware.locale.LocaleMiddleware"
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    # Site-wide page caching is intentionally not enabled: nearly every page is user-specific and
-    # live (test results, leaderboard), so caching whole responses would show stale data.
     "django.middleware.http.ConditionalGetMiddleware",
+    "django.middleware.cache.FetchFromCacheMiddleware",
 ]
 
 ROOT_URLCONF = "djangosite.urls"
@@ -169,6 +169,14 @@ PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.Argon2PasswordHasher",
     "django.contrib.auth.hashers.BCryptSHA256PasswordHasher",
 ]
+
+# Caching
+# https://docs.djangoproject.com/en/5.2/topics/cache/
+
+# Nearly every page is live (test results, leaderboard), so pages are not cached by default. A view can
+# opt in with @cache_control(max_age=...), which has no effect on pages that set a cookie, such as those
+# with a CSRF token.
+CACHE_MIDDLEWARE_SECONDS = 600
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/

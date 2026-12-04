@@ -37,9 +37,7 @@ jobs:
       - name: Install linters and application dependencies
         run: |
           python -m pip install --upgrade pip
-          # uWSGI is only needed to serve the site, not to type check it.
-          grep -v '^uwsgi' djangosite/requirements.txt > "$RUNNER_TEMP/requirements.txt"
-          pip install -r requirements-lint.txt -r "$RUNNER_TEMP/requirements.txt"
+          pip install -r requirements-lint.txt -r djangosite/requirements.txt
 
       - name: Lint with Black
         run: |

@@ -103,6 +103,15 @@ When many participants submit rules at the same time, run additional test worker
    docker compose -f docker-compose_worker.yml up -d --force-recreate --build
    ```
 
+### Memory limits for larger deployments
+
+`docker-compose.yml` limits the memory of each service, so that a single service cannot take down the whole machine. A container that exceeds its limit has processes killed, even if the host has memory left. For a larger deployment, raise `mem_limit` of these services to match your host:
+
+- **`django`** (4 GB): shared by the web server, a test runner, and the dashboard. Raise it when you increase `UWSGI_PROCESSES` in `.env` (about 120 MB per process) or collect many submissions, which the dashboard loads into memory. Set `memswap_limit` to the same value as `mem_limit` to keep swap disabled.
+- **`postgres`** (2 GB): raise it when you have many participants or additional test workers.
+
+Run `docker compose up -d` to apply the new limits, and `docker stats` to compare the actual memory usage with them. The additional test workers in `docker-compose_worker.yml` have no memory limit.
+
 ## Running a workshop
 
 Participants register themselves. By default, anyone who can reach the website can do so. To only let in people you invited, set a registration code (`REGISTRATION_PASSWORD`) and share it with them. The home page explains what taking part means. To create accounts through the admin page instead, set `REGISTRATION_ALLOWED=false` and add each account to a `Leaderboard - ...` group.
